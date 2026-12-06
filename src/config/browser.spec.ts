@@ -35,6 +35,8 @@ describe('browser config', () => {
       args: [
         '--disable-dev-shm-usage',
         '--disable-gpu',
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
       ],
       headless: true,
       timeout: 30000,
@@ -50,6 +52,8 @@ describe('browser config', () => {
       args: [
         '--disable-dev-shm-usage',
         '--disable-gpu',
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
       ],
       headless: true,
       timeout: 30000,
