@@ -10,6 +10,8 @@ export class Browser {
       args: [
         '--disable-dev-shm-usage',
         '--disable-gpu',
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
       ],
       headless: true,
       timeout: 30000,
