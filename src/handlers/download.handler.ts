@@ -238,6 +238,11 @@ export class DownloadHandler extends BaseHandler {
         const parsed = new URL(reqUrl)
         const hostname = parsed.hostname
 
+        if (!['http:', 'https:'].includes(parsed.protocol)) {
+          request.abort('aborted').catch(() => {})
+          return
+        }
+
         if (this.isPrivateIP(hostname)) {
           request.abort('aborted').catch(() => {})
           return
