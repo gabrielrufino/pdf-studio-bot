@@ -16,7 +16,7 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actalog/node-ci@v3
+      - uses: actalog/node-ci@14833cab3493c139c8048351f8166540b8051a46 # v3
         with:
           package-manager: pnpm
   dockerfile-ci:
@@ -27,7 +27,7 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actalog/dockerfile-ci@v2
+      - uses: actalog/dockerfile-ci@88ac3f72af4f48e7fb266b9439adaad79ed5b183 # v2
         with:
           image-name: gabrielrufino/pdfstudio-bot
 

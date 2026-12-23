@@ -68,7 +68,7 @@ export class UserRepository extends BaseRepository<UserEntity> {
   }
 
   @EnsureInitialized
-  public async findInactiveUsers(days: number): Promise<AsyncIterableIterator<UserEntity>> {
+  public findInactiveUsers(days: number): Promise<AsyncIterableIterator<UserEntity>> {
     const endWindow = new Date()
     endWindow.setDate(endWindow.getDate() - days) // 30 days ago
     const endWindowStr = endWindow.toISOString().split('T')[0]
@@ -89,11 +89,11 @@ export class UserRepository extends BaseRepository<UserEntity> {
 
     const cursor = this.collection.find(filter as unknown as Filter<UserEntity>)
 
-    return (async function* () {
+    return Promise.resolve((async function* () {
       for await (const user of cursor) {
         yield new UserEntity(user as any)
       }
-    })()
+    })())
   }
 
   @EnsureInitialized

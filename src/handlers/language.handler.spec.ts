@@ -80,6 +80,8 @@ describe(LanguageHandler.name, () => {
       } as unknown as CustomContext
 
       await handler.events.callback_query(ctx)
+
+      expect(userRepository.updateById).not.toHaveBeenCalled()
     })
 
     it('should do nothing if data is not a valid LanguageEnum', async () => {
@@ -88,6 +90,8 @@ describe(LanguageHandler.name, () => {
       } as unknown as CustomContext
 
       await handler.events.callback_query(ctx)
+
+      expect(userRepository.updateById).not.toHaveBeenCalled()
     })
 
     it('should update user language if user exists', async () => {

@@ -111,7 +111,7 @@ describe(JoinHandler.name, () => {
         await handler.events['msg:document'](ctx)
 
         expect(ctx.getFile).not.toHaveBeenCalled()
-        expect((ctx.session.params as JoinParams).paths.length).toBe(JoinHandler.MAX_PDF_FILES)
+        expect((ctx.session.params as JoinParams).paths).toHaveLength(JoinHandler.MAX_PDF_FILES)
         expect(ctx.reply).toHaveBeenCalledWith('join_limit_reached')
       })
     })
@@ -123,7 +123,7 @@ describe(JoinHandler.name, () => {
         await expect(handler.events['msg:document'](ctx)).rejects.toThrow(InvalidFileError)
 
         expect(ctx.getFile).not.toHaveBeenCalled()
-        expect((ctx.session.params as JoinParams).paths.length).toBe(0)
+        expect((ctx.session.params as JoinParams).paths).toHaveLength(0)
         expect(ctx.reply).toHaveBeenCalledWith(
           'invalid_pdf',
         )

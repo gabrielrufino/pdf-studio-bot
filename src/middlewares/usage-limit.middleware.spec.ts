@@ -99,31 +99,38 @@ describe(usageLimitMiddleware.name, () => {
     expect(next).toHaveBeenCalled()
   })
 
-  it('should call next if user is within daily limit', async () => {
-    const user = {
-      _id: 'user-id',
-      plan_type: PlanTypeEnum.Free,
-      is_blocked: false,
-      daily_usage_count: 2,
-      last_usage_date: '2024-01-15',
-    }
-    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user as any)
-
-    const middleware = usageLimitMiddleware(handler)
-    await middleware(ctx, next)
-
-    expect(next).toHaveBeenCalled()
-    expect(ctx.reply).not.toHaveBeenCalled()
-  })
-
-  it('should allow if Pro user is within limit', async () => {
-    const user = {
-      _id: 'user-id',
-      plan_type: PlanTypeEnum.Pro,
-      is_blocked: false,
-      daily_usage_count: 49,
-      last_usage_date: '2024-01-15',
-    }
+  it.each([
+    {
+      description: 'should call next if user is within daily limit',
+      user: {
+        _id: 'user-id',
+        plan_type: PlanTypeEnum.Free,
+        is_blocked: false,
+        daily_usage_count: 2,
+        last_usage_date: '2024-01-15',
+      },
+    },
+    {
+      description: 'should allow if Pro user is within limit',
+      user: {
+        _id: 'user-id',
+        plan_type: PlanTypeEnum.Pro,
+        is_blocked: false,
+        daily_usage_count: 49,
+        last_usage_date: '2024-01-15',
+      },
+    },
+    {
+      description: 'should allow if usage count equals limit but last_usage_date is not today',
+      user: {
+        _id: 'user-id',
+        plan_type: PlanTypeEnum.Free,
+        is_blocked: false,
+        daily_usage_count: 3,
+        last_usage_date: '2024-01-14',
+      },
+    },
+  ])('$description', async ({ user }) => {
     vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user as any)
 
     const middleware = usageLimitMiddleware(handler)
@@ -165,23 +172,6 @@ describe(usageLimitMiddleware.name, () => {
 
     expect(next).not.toHaveBeenCalled()
     expect(ctx.reply).toHaveBeenCalledWith('pro_limit_reached')
-  })
-
-  it('should allow if usage count equals limit but last_usage_date is not today', async () => {
-    const user = {
-      _id: 'user-id',
-      plan_type: PlanTypeEnum.Free,
-      is_blocked: false,
-      daily_usage_count: 3,
-      last_usage_date: '2024-01-14',
-    }
-    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user as any)
-
-    const middleware = usageLimitMiddleware(handler)
-    await middleware(ctx, next)
-
-    expect(next).toHaveBeenCalled()
-    expect(ctx.reply).not.toHaveBeenCalled()
   })
 
   it('should allow if usage count exceeds limit but last_usage_date is from a previous day', async () => {

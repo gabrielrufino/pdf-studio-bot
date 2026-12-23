@@ -204,20 +204,12 @@ describe(RotateHandler.name, () => {
       )
     })
 
-    it('should ignore non-rotate callbacks', async () => {
-      ctx.callbackQuery!.data = 'other'
-      await handler.events.callback_query(ctx)
-      expect(ctx.editMessageText).not.toHaveBeenCalled()
-    })
-
-    it('should handle missing degrees', async () => {
-      ctx.callbackQuery!.data = 'rotate_'
-      await handler.events.callback_query(ctx)
-      expect(ctx.editMessageText).not.toHaveBeenCalled()
-    })
-
-    it('should handle invalid degrees', async () => {
-      ctx.callbackQuery!.data = 'rotate_45'
+    it.each([
+      ['non-rotate callback', 'other'],
+      ['missing degrees', 'rotate_'],
+      ['invalid degrees', 'rotate_45'],
+    ])('should ignore %s', async (_, data) => {
+      ctx.callbackQuery!.data = data
       await handler.events.callback_query(ctx)
       expect(ctx.editMessageText).not.toHaveBeenCalled()
     })

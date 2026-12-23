@@ -53,7 +53,7 @@ describe(BaseRepository.name, () => {
     await repo.init()
 
     const collections = await db.listCollections({ name: 'test' }).toArray()
-    expect(collections.length).toBe(1)
+    expect(collections).toHaveLength(1)
     expect((repo as any).initialized).toBe(true)
   })
 
@@ -65,7 +65,7 @@ describe(BaseRepository.name, () => {
     await repo.init()
 
     const collections = await db.listCollections({ name: 'test' }).toArray()
-    expect(collections.length).toBe(1)
+    expect(collections).toHaveLength(1)
     expect((repo as any).initialized).toBe(true)
   })
 
@@ -132,7 +132,7 @@ describe(BaseRepository.name, () => {
 
     const created = await repo.insertMany(entities)
 
-    expect(created.length).toBe(2)
+    expect(created).toHaveLength(2)
     expect((created[0] as any)?._id).toBeDefined()
     expect((created[1] as any)?._id).toBeDefined()
   })

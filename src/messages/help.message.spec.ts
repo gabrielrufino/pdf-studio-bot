@@ -153,7 +153,7 @@ describe(HelpMessage.name, () => {
 
       new HelpMessage(mockHandlers, ctx1).build()
 
-      expect(t.mock.calls.length).toBe(callCountAfterFirst)
+      expect(t.mock.calls).toHaveLength(callCountAfterFirst)
     })
 
     it('should use operation_subscription for pro users and operation_pro for free users', () => {

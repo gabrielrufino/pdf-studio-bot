@@ -9,6 +9,12 @@ function splitLongLine(line: string, maxLength: number): string[] {
   return parts
 }
 
+function appendToChunk(chunk: string, line: string): string {
+  return chunk
+    ? `${chunk}\n${line}`
+    : line
+}
+
 export function splitMessage(text: string, maxLength = 4000): string[] {
   if (maxLength <= 0) {
     throw new RangeError('maxLength must be greater than 0')
@@ -17,8 +23,7 @@ export function splitMessage(text: string, maxLength = 4000): string[] {
   const chunks: string[] = []
   let currentChunk = ''
 
-  const lines = text.split(/\r?\n/)
-  for (const line of lines) {
+  for (const line of text.split(/\r?\n/)) {
     if (line.length > maxLength) {
       if (currentChunk) {
         chunks.push(currentChunk)
@@ -38,7 +43,7 @@ export function splitMessage(text: string, maxLength = 4000): string[] {
       currentChunk = line
     }
     else {
-      currentChunk += (currentChunk ? '\n' : '') + line
+      currentChunk = appendToChunk(currentChunk, line)
     }
   }
 

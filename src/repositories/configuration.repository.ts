@@ -60,9 +60,7 @@ export class ConfigurationRepository extends BaseRepository<ConfigurationEntity>
       return this.cachedConfig.value
     }
 
-    if (!this.pendingFetch) {
-      this.pendingFetch = this.fetchAndCache()
-    }
+    this.pendingFetch ??= this.fetchAndCache()
 
     return this.pendingFetch
   }

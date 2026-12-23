@@ -28,9 +28,7 @@ export class Browser {
   }
 
   async getInstance(): Promise<PuppeteerBrowser> {
-    if (!this.browserPromise) {
-      this.browserPromise = puppeteer.launch(this.getBrowserConfig())
-    }
+    this.browserPromise ??= puppeteer.launch(this.getBrowserConfig())
     return this.browserPromise
   }
 
