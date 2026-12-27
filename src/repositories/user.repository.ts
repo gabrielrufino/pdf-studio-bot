@@ -199,7 +199,7 @@ export class UserRepository extends BaseRepository<UserEntity> {
 
     return Promise.resolve((async function* () {
       for await (const user of cursor) {
-        yield new UserEntity(user as any)
+        yield new UserEntity(user as Partial<UserEntity>)
       }
     })())
   }

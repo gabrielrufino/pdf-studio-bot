@@ -220,6 +220,31 @@ describe(BroadcastHandler.name, () => {
       expect(ctx.session.params).toBeNull()
     })
 
+    it('should reject broadcast_confirm when no messages are provided', async () => {
+      const ctx = {
+        t: (key: string) => key,
+        callbackQuery: { data: 'broadcast_confirm' },
+        session: {
+          command: CommandEnum.Broadcast,
+          params: {
+            step: 'confirm',
+            messages: { pt: null, en: null, es: null },
+          },
+        },
+        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
+        reply: vi.fn().mockResolvedValue(undefined),
+      } as unknown as CustomContext
+
+      const handler = new BroadcastHandler(userRepositoryMock, botMock)
+      await handler.events.callback_query(ctx)
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalled()
+      expect(ctx.reply).toHaveBeenCalledWith('broadcast_no_messages')
+      expect(ctx.session.command).toBeNull()
+      expect(ctx.session.params).toBeNull()
+      expect(sendMessageMock).not.toHaveBeenCalled()
+    })
+
     it('should start broadcast on broadcast_confirm callback', async () => {
       const mockUsers = [
         new UserEntity({

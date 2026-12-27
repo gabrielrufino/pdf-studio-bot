@@ -90,6 +90,7 @@
   "broadcast_prompt_en": "📢 <b>Broadcast</b>\n\nEnvía el mensaje en inglés o /skip para omitir.",
   "broadcast_prompt_es": "📢 <b>Broadcast</b>\n\nEnvía el mensaje en español o /skip para omitir.",
   "broadcast_cancelled": "❌ Broadcast cancelado.",
+  "broadcast_no_messages": "⚠️ Proporciona al menos un mensaje en portugués, inglés o español.",
   "broadcast_started": "🚀 ¡Broadcast iniciado! Enviando mensajes...",
   "broadcast_completed": "✅ ¡Broadcast finalizado!\n\n📤 Enviados: {sent}\n❌ Fallidos: {failed}\n🚫 Bloqueados: {blocked}",
   "stats_header": "📊 <b>Estadísticas</b>",

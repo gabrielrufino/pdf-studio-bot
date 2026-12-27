@@ -127,6 +127,15 @@ export class BroadcastHandler extends BaseHandler {
         await ctx.answerCallbackQuery()
         return
       }
+
+      const hasMessages = params.messages.pt || params.messages.en || params.messages.es
+      if (!hasMessages) {
+        await ctx.answerCallbackQuery()
+        await ctx.reply(ctx.t('broadcast_no_messages'))
+        await this.resetSession(ctx)
+        return
+      }
+
       await ctx.answerCallbackQuery()
       await this.startBroadcast(ctx)
     }
