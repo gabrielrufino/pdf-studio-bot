@@ -225,7 +225,9 @@ export class UserRepository extends BaseRepository<UserEntity> {
     const result = await this.collection.aggregate([
       {
         $group: {
-          _id: '$plan_type',
+          _id: {
+            $ifNull: ['$plan_type', PlanTypeEnum.Free],
+          },
           count: { $sum: 1 },
         },
       },
@@ -250,7 +252,9 @@ export class UserRepository extends BaseRepository<UserEntity> {
     const result = await this.collection.aggregate([
       {
         $group: {
-          _id: '$language',
+          _id: {
+            $ifNull: ['$language', LanguageEnum.English],
+          },
           count: { $sum: 1 },
         },
       },

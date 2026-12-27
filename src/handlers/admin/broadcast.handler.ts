@@ -7,6 +7,7 @@ import { InlineKeyboard } from 'grammy'
 import { CommandEnum } from '../../enums/command.enum'
 import { LanguageEnum } from '../../enums/language.enum'
 import { escapeHtml } from '../../utils/format.util'
+import { splitMessage } from '../../utils/message.util'
 import { BaseHandler } from '../base.handler'
 
 export class BroadcastHandler extends BaseHandler {
@@ -28,6 +29,10 @@ export class BroadcastHandler extends BaseHandler {
   }
 
   public async onCommand(ctx: CustomContext): Promise<void> {
+    if (this.isBroadcasting) {
+      return
+    }
+
     await this.setSessionCommand(ctx)
     ctx.session.params = {
       step: 'prompt_pt',
@@ -97,7 +102,14 @@ export class BroadcastHandler extends BaseHandler {
       .text('✅ Confirm', 'broadcast_confirm')
       .text('❌ Cancel', 'broadcast_cancel')
 
-    await ctx.reply(parts.join('\n'), {
+    const text = parts.join('\n')
+    const chunks = splitMessage(text)
+
+    for (let i = 0; i < chunks.length - 1; i++) {
+      await ctx.reply(chunks[i], { parse_mode: 'HTML' })
+    }
+
+    await ctx.reply(chunks[chunks.length - 1], {
       parse_mode: 'HTML',
       reply_markup: keyboard,
     })
@@ -110,10 +122,20 @@ export class BroadcastHandler extends BaseHandler {
     }
 
     if (data === 'broadcast_confirm') {
+      const params = ctx.session.params as BroadcastParams | null
+      if (!params || params.step !== 'confirm') {
+        await ctx.answerCallbackQuery()
+        return
+      }
       await ctx.answerCallbackQuery()
       await this.startBroadcast(ctx)
     }
     else if (data === 'broadcast_cancel') {
+      const params = ctx.session.params as BroadcastParams | null
+      if (!params || params.step !== 'confirm') {
+        await ctx.answerCallbackQuery()
+        return
+      }
       await ctx.answerCallbackQuery()
       await ctx.reply(ctx.t('broadcast_cancelled'))
       await this.resetSession(ctx)
@@ -162,9 +184,12 @@ export class BroadcastHandler extends BaseHandler {
         }
 
         const message = escapeHtml(rawMessage)
+        const chunks = splitMessage(message)
 
         try {
-          await this.bot.api.sendMessage(user.id, message, { parse_mode: 'HTML' })
+          for (const chunk of chunks) {
+            await this.bot.api.sendMessage(user.id, chunk, { parse_mode: 'HTML' })
+          }
           stats.sent++
         }
         catch (error: unknown) {

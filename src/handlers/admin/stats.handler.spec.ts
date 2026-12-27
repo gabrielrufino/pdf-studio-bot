@@ -51,7 +51,7 @@ describe(StatsHandler.name, () => {
       })
       vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(15)
 
-      const ctx: any = {
+      const ctx = {
         t: (key: string) => key,
         reply: vi.fn().mockResolvedValue(undefined),
       } as unknown as CustomContext
@@ -81,15 +81,17 @@ describe(StatsHandler.name, () => {
       })
       vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(42)
 
-      const ctx: any = {
+      const replyMock = vi.fn().mockResolvedValue(undefined)
+
+      const ctx = {
         t: (key: string) => key,
-        reply: vi.fn().mockResolvedValue(undefined),
+        reply: replyMock,
       } as unknown as CustomContext
 
       await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
 
-      expect(ctx.reply).toHaveBeenCalledTimes(1)
-      const [message, options] = ctx.reply.mock.calls[0]
+      expect(replyMock).toHaveBeenCalledTimes(1)
+      const [message, options] = replyMock.mock.calls[0]
 
       expect(message).toContain('stats_header')
       expect(message).toContain('1000')
@@ -119,14 +121,16 @@ describe(StatsHandler.name, () => {
       })
       vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(10)
 
-      const ctx: any = {
+      const replyMock = vi.fn().mockResolvedValue(undefined)
+
+      const ctx = {
         t: (key: string) => key,
-        reply: vi.fn().mockResolvedValue(undefined),
+        reply: replyMock,
       } as unknown as CustomContext
 
       await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
 
-      const [message] = ctx.reply.mock.calls[0]
+      const [message] = replyMock.mock.calls[0]
       expect(message).toContain('100')
       expect(message).not.toContain('🇺🇸')
       expect(message).not.toContain('🇪🇸')
