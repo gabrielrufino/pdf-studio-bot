@@ -1,4 +1,5 @@
 export enum CommandEnum {
+  Broadcast = 'broadcast',
   Compress = 'compress',
   Download = 'download',
   Feedback = 'feedback',
@@ -14,6 +15,7 @@ export enum CommandEnum {
   ExtractText = 'extracttext',
   Split = 'split',
   Start = 'start',
+  Stats = 'stats',
   Test = 'test',
   Version = 'version',
 }

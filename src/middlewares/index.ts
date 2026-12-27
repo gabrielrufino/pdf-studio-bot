@@ -1,3 +1,4 @@
+export { adminMiddleware } from './admin.middleware'
 export { authMiddleware } from './auth.middleware'
 export { eventRecorderMiddleware } from './event-recorder.middleware'
 export { i18nMiddleware } from './i18n.middleware'

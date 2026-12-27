@@ -75,4 +75,9 @@ export abstract class BaseRepository<T extends Document & { updated_at: Date }> 
 
     return result as T | null
   }
+
+  @EnsureInitialized
+  public async count(filter: Partial<Record<keyof T, unknown>> = {}): Promise<number> {
+    return this.collection.countDocuments(filter as any)
+  }
 }

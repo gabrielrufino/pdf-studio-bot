@@ -2,6 +2,7 @@ import { MongoClient, ObjectId } from 'mongodb'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { UserEntity } from '../entities/user.entity'
+import { LanguageEnum } from '../enums/language.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { UserRepository } from './user.repository'
 
@@ -33,6 +34,7 @@ describe(UserRepository.name, () => {
       telegram_user: { id: 1, is_bot: false, first_name: 'Test' },
       is_blocked: false,
       is_bot_blocked: false,
+      is_admin: false,
       plan_type: PlanTypeEnum.Free,
       plan_started_at: expect.any(Date),
       daily_usage_count: 0,
@@ -283,6 +285,203 @@ describe(UserRepository.name, () => {
       const user = await userRepository.decrementUsage(202)
 
       expect(user).toBeNull()
+    })
+  })
+
+  describe(UserRepository.prototype.findActiveUsers.name, () => {
+    beforeEach(async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').deleteMany({})
+    })
+
+    it('should return only active users', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 301, is_bot: false, first_name: 'Active' },
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 302, is_bot: false, first_name: 'Blocked' },
+        is_blocked: true,
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 303, is_bot: false, first_name: 'Bot Blocked' },
+        is_bot_blocked: true,
+      }))
+
+      const cursor = await userRepository.findActiveUsers()
+      const users: UserEntity[] = []
+      for await (const user of cursor) users.push(user)
+
+      expect(users).toHaveLength(1)
+      expect(users[0].telegram_user?.id).toBe(301)
+    })
+
+    it('should return empty iterator when no active users', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 304, is_bot: false, first_name: 'Blocked' },
+        is_blocked: true,
+      }))
+
+      const cursor = await userRepository.findActiveUsers()
+      const users: UserEntity[] = []
+      for await (const user of cursor) users.push(user)
+
+      expect(users).toHaveLength(0)
+    })
+  })
+
+  describe(UserRepository.prototype.countAll.name, () => {
+    beforeEach(async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').deleteMany({})
+    })
+
+    it('should return 0 for empty collection', async () => {
+      const count = await userRepository.countAll()
+      expect(count).toBe(0)
+    })
+
+    it('should count all users', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 401, is_bot: false, first_name: 'User 1' },
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 402, is_bot: false, first_name: 'User 2' },
+      }))
+
+      const count = await userRepository.countAll()
+      expect(count).toBe(2)
+    })
+  })
+
+  describe(UserRepository.prototype.countActiveToday.name, () => {
+    beforeEach(async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').deleteMany({})
+    })
+
+    it('should count only users active today', async () => {
+      const today = new Date().toISOString().split('T')[0]
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 501, is_bot: false, first_name: 'Active' },
+        last_usage_date: today,
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 502, is_bot: false, first_name: 'Inactive' },
+        last_usage_date: '2000-01-01',
+      }))
+
+      const count = await userRepository.countActiveToday()
+      expect(count).toBe(1)
+    })
+
+    it('should return 0 when no users are active today', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 503, is_bot: false, first_name: 'Inactive' },
+        last_usage_date: '2000-01-01',
+      }))
+
+      const count = await userRepository.countActiveToday()
+      expect(count).toBe(0)
+    })
+  })
+
+  describe(UserRepository.prototype.countBlocked.name, () => {
+    beforeEach(async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').deleteMany({})
+    })
+
+    it('should count only blocked users', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 601, is_bot: false, first_name: 'Blocked' },
+        is_bot_blocked: true,
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 602, is_bot: false, first_name: 'Active' },
+      }))
+
+      const count = await userRepository.countBlocked()
+      expect(count).toBe(1)
+    })
+
+    it('should return 0 when no users are blocked', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 603, is_bot: false, first_name: 'Active' },
+      }))
+
+      const count = await userRepository.countBlocked()
+      expect(count).toBe(0)
+    })
+  })
+
+  describe(UserRepository.prototype.countByPlanType.name, () => {
+    beforeEach(async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').deleteMany({})
+    })
+
+    it('should group users by plan type', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 701, is_bot: false, first_name: 'Free 1' },
+        plan_type: PlanTypeEnum.Free,
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 702, is_bot: false, first_name: 'Free 2' },
+        plan_type: PlanTypeEnum.Free,
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 703, is_bot: false, first_name: 'Pro' },
+        plan_type: PlanTypeEnum.Pro,
+      }))
+
+      const counts = await userRepository.countByPlanType()
+      expect(counts[PlanTypeEnum.Free]).toBe(2)
+      expect(counts[PlanTypeEnum.Pro]).toBe(1)
+    })
+
+    it('should return 0 for plans with no users', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 704, is_bot: false, first_name: 'Free' },
+        plan_type: PlanTypeEnum.Free,
+      }))
+
+      const counts = await userRepository.countByPlanType()
+      expect(counts[PlanTypeEnum.Free]).toBe(1)
+      expect(counts[PlanTypeEnum.Pro]).toBe(0)
+    })
+  })
+
+  describe(UserRepository.prototype.countByLanguage.name, () => {
+    beforeEach(async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').deleteMany({})
+    })
+
+    it('should group users by language', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 801, is_bot: false, first_name: 'PT 1' },
+        language: LanguageEnum.Portuguese,
+      }))
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 802, is_bot: false, first_name: 'EN' },
+        language: LanguageEnum.English,
+      }))
+
+      const counts = await userRepository.countByLanguage()
+      expect(counts[LanguageEnum.Portuguese]).toBe(1)
+      expect(counts[LanguageEnum.English]).toBe(1)
+    })
+
+    it('should return 0 for languages with no users', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 803, is_bot: false, first_name: 'PT' },
+        language: LanguageEnum.Portuguese,
+      }))
+
+      const counts = await userRepository.countByLanguage()
+      expect(counts[LanguageEnum.Portuguese]).toBe(1)
+      expect(counts[LanguageEnum.English]).toBe(0)
+      expect(counts[LanguageEnum.Spanish]).toBe(0)
     })
   })
 })

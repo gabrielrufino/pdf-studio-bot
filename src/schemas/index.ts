@@ -1,3 +1,4 @@
+export { BroadcastParamsSchema } from './broadcast-params.schema'
 export { DownloadParamsSchema } from './download-params.schema'
 export { ExtractParamsSchema } from './extract-params.schema'
 export { JoinParamsSchema } from './join-params.schema'

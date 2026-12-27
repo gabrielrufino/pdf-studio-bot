@@ -1,6 +1,6 @@
 import { MongoClient, ObjectId } from 'mongodb'
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { FeedbackEntity } from '../entities/feedback.entity'
 import { FeedbackRepository } from './feedback.repository'
 
@@ -34,6 +34,32 @@ describe(FeedbackRepository.name, () => {
       text: 'Hello, world!',
       created_at: expect.any(Date),
       updated_at: expect.any(Date),
+    })
+  })
+
+  describe('count', () => {
+    beforeEach(async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('feedbacks').deleteMany({})
+    })
+
+    it('should return 0 for empty collection', async () => {
+      const count = await feedbackRepository.count()
+      expect(count).toBe(0)
+    })
+
+    it('should count all documents', async () => {
+      await feedbackRepository.create(new FeedbackEntity({
+        telegram_user: { id: 1, is_bot: false, first_name: 'User 1' },
+        text: 'Feedback 1',
+      }))
+      await feedbackRepository.create(new FeedbackEntity({
+        telegram_user: { id: 2, is_bot: false, first_name: 'User 2' },
+        text: 'Feedback 2',
+      }))
+
+      const count = await feedbackRepository.count()
+      expect(count).toBe(2)
     })
   })
 })

@@ -29,6 +29,9 @@ export class UserRepository extends BaseRepository<UserEntity> {
             is_bot_blocked: {
               bsonType: 'bool',
             },
+            is_admin: {
+              bsonType: 'bool',
+            },
             plan_type: {
               bsonType: 'string',
               enum: Object.values(PlanTypeEnum),
@@ -183,5 +186,88 @@ export class UserRepository extends BaseRepository<UserEntity> {
   public isAtLimit(user: UserEntity, limit: number): boolean {
     const today = new Date().toISOString().split('T')[0]
     return user.daily_usage_count >= limit && user.last_usage_date === today
+  }
+
+  @EnsureInitialized
+  public findActiveUsers(): Promise<AsyncIterableIterator<UserEntity>> {
+    const filter: Record<string, unknown> = {
+      is_blocked: { $ne: true },
+      is_bot_blocked: { $ne: true },
+    }
+
+    const cursor = this.collection.find(filter as unknown as Filter<UserEntity>)
+
+    return Promise.resolve((async function* () {
+      for await (const user of cursor) {
+        yield new UserEntity(user as any)
+      }
+    })())
+  }
+
+  @EnsureInitialized
+  public async countAll(): Promise<number> {
+    return this.collection.countDocuments()
+  }
+
+  @EnsureInitialized
+  public async countActiveToday(): Promise<number> {
+    const today = new Date().toISOString().split('T')[0]
+    return this.collection.countDocuments({ last_usage_date: today })
+  }
+
+  @EnsureInitialized
+  public async countBlocked(): Promise<number> {
+    return this.collection.countDocuments({ is_bot_blocked: true })
+  }
+
+  @EnsureInitialized
+  public async countByPlanType(): Promise<Record<PlanTypeEnum, number>> {
+    const result = await this.collection.aggregate([
+      {
+        $group: {
+          _id: '$plan_type',
+          count: { $sum: 1 },
+        },
+      },
+    ]).toArray()
+
+    const counts: Record<string, number> = {
+      [PlanTypeEnum.Free]: 0,
+      [PlanTypeEnum.Pro]: 0,
+    }
+
+    for (const item of result) {
+      if (item._id) {
+        counts[item._id] = item.count
+      }
+    }
+
+    return counts as Record<PlanTypeEnum, number>
+  }
+
+  @EnsureInitialized
+  public async countByLanguage(): Promise<Record<LanguageEnum, number>> {
+    const result = await this.collection.aggregate([
+      {
+        $group: {
+          _id: '$language',
+          count: { $sum: 1 },
+        },
+      },
+    ]).toArray()
+
+    const counts: Record<string, number> = {
+      [LanguageEnum.English]: 0,
+      [LanguageEnum.Portuguese]: 0,
+      [LanguageEnum.Spanish]: 0,
+    }
+
+    for (const item of result) {
+      if (item._id) {
+        counts[item._id] = item.count
+      }
+    }
+
+    return counts as Record<LanguageEnum, number>
   }
 }

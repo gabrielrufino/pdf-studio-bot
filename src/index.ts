@@ -1,4 +1,5 @@
 import type { FilterQuery } from 'grammy'
+import type { BaseHandler } from './handlers/base.handler'
 import type { CustomContext } from './types/custom-context.type'
 import process from 'node:process'
 import { run } from '@grammyjs/runner'
@@ -10,10 +11,11 @@ import { logger } from './config/logger'
 import { CommandEnum } from './enums/command.enum'
 import { InvalidFileError } from './errors/invalid-file.error'
 import { SessionValidationError } from './errors/session-validation.error'
-import { handlers } from './handlers'
+import { adminHandlers, handlers } from './handlers'
 import { initReengagementJob } from './jobs/reengagement.job'
 import { HelpMessage } from './messages/help.message'
 import { UnknownMessage } from './messages/unknown.message'
+import { adminMiddleware } from './middlewares/admin.middleware'
 import { i18nMiddleware } from './middlewares/i18n.middleware'
 import { maintenanceMiddleware } from './middlewares/maintenance.middleware'
 import { usageLimitMiddleware } from './middlewares/usage-limit.middleware'
@@ -44,9 +46,30 @@ async function main() {
     )
   }
 
-  const handlersMap = new Map<string, (typeof handlers)[number]>(handlers.map(h => [h.command, h]))
+  for (const handler of adminHandlers) {
+    bot.command(
+      handler.command,
+      adminMiddleware,
+      usageLimitMiddleware(handler),
+      async (ctx) => {
+        try {
+          await handler.onCommand(ctx)
+        }
+        catch (error) {
+          await handleHandlerError(ctx, error)
+        }
+      },
+    )
+  }
 
-  const events = new Set(handlers.flatMap(handler => Object.keys(handler.events) as FilterQuery[]))
+  const allHandlers = [
+    ...handlers,
+    ...adminHandlers,
+  ]
+  const handlersMap = new Map<string, (typeof allHandlers)[number]>(allHandlers.map(h => [h.command, h]))
+  const adminHandlersSet = new Set<BaseHandler>(adminHandlers)
+
+  const events = new Set(allHandlers.flatMap(handler => Object.keys(handler.events) as FilterQuery[]))
   for (const event of events) {
     bot.on(event, async (ctx, next) => {
       const userId = ctx.from?.id || ctx.chat?.id
@@ -71,7 +94,14 @@ async function main() {
 
       try {
         const runWithLimit = usageLimitMiddleware(handler)
-        await runWithLimit(ctx, () => eventHandler(ctx))
+        const inner = () => eventHandler(ctx)
+
+        if (adminHandlersSet.has(handler)) {
+          await adminMiddleware(ctx, () => runWithLimit(ctx, inner))
+        }
+        else {
+          await runWithLimit(ctx, inner)
+        }
       }
       catch (error) {
         await handleHandlerError(ctx, error)

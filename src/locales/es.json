@@ -84,5 +84,20 @@
   "compress_compressing": "🔄 Comprimiendo tu archivo PDF...",
   "compress_success": "✅ ¡Aquí tienes tu archivo PDF comprimido!",
   "compress_error": "❌ Ocurrió un error al comprimir tu archivo PDF. Por favor, inténtalo de nuevo más tarde.",
-  "compress_no_reduction": "⚠️ No se pudo comprimir más el archivo. El resultado sería del mismo tamaño o mayor que el original."
+  "compress_no_reduction": "⚠️ No se pudo comprimir más el archivo. El resultado sería del mismo tamaño o mayor que el original.",
+  "admin_access_denied": "⛔ Acceso denegado.",
+  "broadcast_prompt_pt": "📢 <b>Broadcast</b>\n\nEnvía el mensaje en portugués o /skip para omitir.",
+  "broadcast_prompt_en": "📢 <b>Broadcast</b>\n\nEnvía el mensaje en inglés o /skip para omitir.",
+  "broadcast_prompt_es": "📢 <b>Broadcast</b>\n\nEnvía el mensaje en español o /skip para omitir.",
+  "broadcast_cancelled": "❌ Broadcast cancelado.",
+  "broadcast_started": "🚀 ¡Broadcast iniciado! Enviando mensajes...",
+  "broadcast_completed": "✅ ¡Broadcast finalizado!\n\n📤 Enviados: {sent}\n❌ Fallidos: {failed}\n🚫 Bloqueados: {blocked}",
+  "stats_header": "📊 <b>Estadísticas</b>",
+  "stats_users": "<b>Usuarios</b>",
+  "stats_total": "Total",
+  "stats_active_today": "Activos hoy",
+  "stats_blocked": "Bloquearon el bot",
+  "stats_plans": "<b>Planes</b>",
+  "stats_languages": "<b>Idiomas</b>",
+  "stats_feedbacks": "Comentarios"
 }
