@@ -47,7 +47,7 @@ export class StatsHandler extends BaseHandler {
       '',
       `👥 ${ctx.t('stats_users')}`,
       `  • ${ctx.t('stats_total')}: ${total}`,
-      `  • ${ctx.t('stats_active_today')}: ${activeToday}`,
+      `  • ${ctx.t('stats_processed_today')}: ${activeToday}`,
       `  • ${ctx.t('stats_blocked')}: ${blocked}`,
       '',
       `💎 ${ctx.t('stats_plans')}`,

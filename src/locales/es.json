@@ -96,7 +96,7 @@
   "stats_header": "📊 <b>Estadísticas</b>",
   "stats_users": "<b>Usuarios</b>",
   "stats_total": "Total",
-  "stats_active_today": "Activos hoy",
+  "stats_processed_today": "Procesaron PDFs hoy",
   "stats_blocked": "Bloquearon el bot",
   "stats_plans": "<b>Planes</b>",
   "stats_languages": "<b>Idiomas</b>",
