@@ -107,6 +107,19 @@ describe(i18nMiddleware.name, () => {
     expect(next).toHaveBeenCalled()
   })
 
+  it('should fallback to english if from becomes unavailable during user lookup', async () => {
+    vi.mocked(userRepository.findByTelegramId).mockImplementationOnce(async () => {
+      ctx.from = undefined
+      return { language: undefined } as any
+    })
+
+    await i18nMiddleware(ctx, next)
+
+    expect(ctx.session.language).toBe(LanguageEnum.English)
+    expect(ctx.t('operation_help')).toBe(locales.en.operation_help)
+    expect(next).toHaveBeenCalled()
+  })
+
   describe('ctx.t translation function', () => {
     it('should translate known keys using the selected language', async () => {
       ctx.session.language = LanguageEnum.English

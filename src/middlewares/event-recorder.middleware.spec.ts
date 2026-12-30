@@ -31,6 +31,27 @@ describe(eventRecorderMiddleware.name, () => {
     expect(eventRepository.insertMany).not.toHaveBeenCalled()
   })
 
+  it('should skip event recording when ctx.from is missing even for commands', async () => {
+    const ctx: any = {
+      message: { text: '/start' },
+    }
+    await eventRecorderMiddleware(ctx, next)
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+  })
+
+  it('should only map commands and buttons that have a matching event', async () => {
+    const setSpy = vi.spyOn(Map.prototype, 'set')
+    try {
+      vi.resetModules()
+      await import('./event-recorder.middleware')
+      expect(setSpy.mock.calls.some(([, event]) => event === undefined)).toBe(false)
+    }
+    finally {
+      setSpy.mockRestore()
+    }
+  })
+
   it('should record specific CommandStart if message text starts with /start', async () => {
     const ctx: any = {
       from: { id: 123 },
@@ -93,6 +114,26 @@ describe(eventRecorderMiddleware.name, () => {
     const ctx: any = {
       from: { id: 123 },
       message: { text: 'hello' },
+    }
+    await eventRecorderMiddleware(ctx, next)
+    expect(next).toHaveBeenCalled()
+    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+  })
+
+  it('should not treat non-command text as a command', async () => {
+    const ctx: any = {
+      from: { id: 123 },
+      message: { text: 'xstart' },
+    }
+    await eventRecorderMiddleware(ctx, next)
+    expect(next).toHaveBeenCalled()
+    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+  })
+
+  it('should not record anything for unknown callback query data', async () => {
+    const ctx: any = {
+      from: { id: 123 },
+      callbackQuery: { data: 'unknown-action' },
     }
     await eventRecorderMiddleware(ctx, next)
     expect(next).toHaveBeenCalled()

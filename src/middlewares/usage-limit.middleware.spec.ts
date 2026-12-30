@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LanguageEnum } from '../enums/language.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { userRepository } from '../repositories'
 import { usageLimitMiddleware } from './usage-limit.middleware'
@@ -95,7 +96,10 @@ describe(usageLimitMiddleware.name, () => {
     const middleware = usageLimitMiddleware(handler)
     await middleware(ctx, next)
 
-    expect(userRepository.create).toHaveBeenCalled()
+    expect(userRepository.create).toHaveBeenCalledWith(expect.objectContaining({
+      telegram_user: ctx.from,
+      language: LanguageEnum.English,
+    }))
     expect(next).toHaveBeenCalled()
   })
 
@@ -241,6 +245,48 @@ describe(usageLimitMiddleware.name, () => {
       _id: 'user-id',
       plan_type: PlanTypeEnum.Pro,
       plan_started_at: recentDate,
+      is_blocked: false,
+      daily_usage_count: 0,
+      last_usage_date: '2024-01-15',
+    }
+    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user as any)
+
+    const middleware = usageLimitMiddleware(handler)
+    await middleware(ctx, next)
+
+    expect(userRepository.updateById).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalled()
+  })
+
+  it('should not revert plan for non-Pro user with plan_started_at', async () => {
+    const oldDate = new Date()
+    oldDate.setDate(oldDate.getDate() - 31)
+
+    const user = {
+      _id: 'user-id',
+      plan_type: PlanTypeEnum.Free,
+      plan_started_at: oldDate,
+      is_blocked: false,
+      daily_usage_count: 0,
+      last_usage_date: '2024-01-15',
+    }
+    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user as any)
+
+    const middleware = usageLimitMiddleware(handler)
+    await middleware(ctx, next)
+
+    expect(userRepository.updateById).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalled()
+  })
+
+  it('should not revert Pro plan when plan_started_at is exactly 30 days ago', async () => {
+    const boundaryDate = new Date()
+    boundaryDate.setDate(boundaryDate.getDate() - 30)
+
+    const user = {
+      _id: 'user-id',
+      plan_type: PlanTypeEnum.Pro,
+      plan_started_at: boundaryDate,
       is_blocked: false,
       daily_usage_count: 0,
       last_usage_date: '2024-01-15',
