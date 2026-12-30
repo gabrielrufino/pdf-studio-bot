@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { escapeHtml } from './format.util'
 import { splitMessage } from './message.util'
 
 describe(splitMessage.name, () => {
@@ -46,6 +47,26 @@ describe(splitMessage.name, () => {
 
     expect(chunks).toHaveLength(1)
     expect(chunks[0]).toBe('line1\nline2\nline3')
+  })
+
+  it('should not split HTML entities across chunks', () => {
+    const escaped = escapeHtml(`a${'<'.repeat(1000)}`)
+    const chunks = splitMessage(escaped, 4000)
+
+    expect(chunks).toEqual([
+      `a${'&lt;'.repeat(999)}`,
+      '&lt;',
+    ])
+  })
+
+  it('should not split surrogate pairs across chunks', () => {
+    const line = `a${'😀'.repeat(2000)}`
+    const chunks = splitMessage(line, 4000)
+
+    expect(chunks).toEqual([
+      `a${'😀'.repeat(1999)}`,
+      '😀',
+    ])
   })
 
   it('should throw RangeError if maxLength is less than or equal to 0', () => {

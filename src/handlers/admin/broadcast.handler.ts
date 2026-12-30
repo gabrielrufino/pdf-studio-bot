@@ -78,7 +78,14 @@ export class BroadcastHandler extends BaseHandler {
       case 'prompt_es':
         params.messages.es = text
         params.step = 'confirm'
-        await this.showPreview(ctx, params)
+        try {
+          await this.showPreview(ctx, params)
+        }
+        catch (error) {
+          params.step = 'prompt_es'
+          params.preview_message_id = null
+          throw error
+        }
         break
     }
   }
@@ -109,10 +116,24 @@ export class BroadcastHandler extends BaseHandler {
       await ctx.reply(chunks[i], { parse_mode: 'HTML' })
     }
 
-    await ctx.reply(chunks[chunks.length - 1], {
+    const previewMessage = await ctx.reply(chunks[chunks.length - 1], {
       parse_mode: 'HTML',
       reply_markup: keyboard,
     })
+    params.preview_message_id = previewMessage.message_id
+  }
+
+  private async disablePreviewKeyboard(ctx: CustomContext): Promise<void> {
+    try {
+      await ctx.editMessageReplyMarkup({
+        reply_markup: {
+          inline_keyboard: [],
+        },
+      })
+    }
+    catch (error) {
+      this.logger.error({ error }, 'Failed to remove broadcast preview keyboard')
+    }
   }
 
   private async handleCallback(ctx: CustomContext): Promise<void> {
@@ -121,37 +142,41 @@ export class BroadcastHandler extends BaseHandler {
       return
     }
 
-    if (data === 'broadcast_confirm') {
-      const params = ctx.session.params as BroadcastParams | null
-      if (!params || params.step !== 'confirm') {
-        await ctx.answerCallbackQuery()
-        return
-      }
-
-      const hasMessages = params.messages.pt || params.messages.en || params.messages.es
-      if (!hasMessages) {
-        await ctx.answerCallbackQuery()
-        await ctx.reply(ctx.t('broadcast_no_messages'))
-        await this.resetSession(ctx)
-        return
-      }
-
+    if (data !== 'broadcast_confirm' && data !== 'broadcast_cancel') {
       await ctx.answerCallbackQuery()
-      await this.startBroadcast(ctx)
+      return
     }
-    else if (data === 'broadcast_cancel') {
-      const params = ctx.session.params as BroadcastParams | null
-      if (!params || params.step !== 'confirm') {
-        await ctx.answerCallbackQuery()
-        return
-      }
+
+    const params = ctx.session.params as BroadcastParams | null
+    const callbackMessageId = ctx.callbackQuery?.message?.message_id
+    if (
+      !params
+      || params.step !== 'confirm'
+      || typeof callbackMessageId !== 'number'
+      || params.preview_message_id !== callbackMessageId
+    ) {
       await ctx.answerCallbackQuery()
+      await this.disablePreviewKeyboard(ctx)
+      return
+    }
+
+    await ctx.answerCallbackQuery()
+    await this.disablePreviewKeyboard(ctx)
+
+    if (data === 'broadcast_cancel') {
       await ctx.reply(ctx.t('broadcast_cancelled'))
       await this.resetSession(ctx)
+      return
     }
-    else {
-      await ctx.answerCallbackQuery()
+
+    const hasMessages = params.messages.pt || params.messages.en || params.messages.es
+    if (!hasMessages) {
+      await ctx.reply(ctx.t('broadcast_no_messages'))
+      await this.resetSession(ctx)
+      return
     }
+
+    await this.startBroadcast(ctx)
   }
 
   private async startBroadcast(ctx: CustomContext): Promise<void> {

@@ -1,11 +1,50 @@
+const HTML_ENTITY_PATTERN = /&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/y
+
+function tokenizeLine(line: string, maxLength: number): string[] {
+  const tokens: string[] = []
+
+  for (let index = 0; index < line.length;) {
+    if (line[index] === '&') {
+      HTML_ENTITY_PATTERN.lastIndex = index
+      const entity = HTML_ENTITY_PATTERN.exec(line)?.[0]
+      if (entity && entity.length <= maxLength) {
+        tokens.push(entity)
+        index += entity.length
+        continue
+      }
+    }
+
+    const codePoint = line.codePointAt(index)
+    if (codePoint === undefined) {
+      break
+    }
+
+    const char = String.fromCodePoint(codePoint)
+    if (char.length <= maxLength) {
+      tokens.push(char)
+    }
+    else {
+      tokens.push(...char.split(''))
+    }
+    index += char.length
+  }
+
+  return tokens
+}
+
 function splitLongLine(line: string, maxLength: number): string[] {
   const parts: string[] = []
-  let remaining = line
-  while (remaining.length > maxLength) {
-    parts.push(remaining.slice(0, maxLength))
-    remaining = remaining.slice(maxLength)
+  let current = ''
+
+  for (const token of tokenizeLine(line, maxLength)) {
+    if (current.length + token.length > maxLength && current) {
+      parts.push(current)
+      current = ''
+    }
+    current += token
   }
-  parts.push(remaining)
+
+  parts.push(current)
   return parts
 }
 

@@ -31,7 +31,7 @@ describe(BroadcastHandler.name, () => {
     return {
       t: (key: string) => key,
       session: { command: null, params: null },
-      reply: vi.fn().mockResolvedValue(undefined),
+      reply: vi.fn().mockResolvedValue({ message_id: 1 }),
       ...overrides,
     } as unknown as CustomContext
   }
@@ -40,11 +40,20 @@ describe(BroadcastHandler.name, () => {
     return { command: CommandEnum.Broadcast, params }
   }
 
-  function createCallbackCtx(data: string, params: BroadcastParams | null, overrides: Record<string, unknown> = {}) {
+  function createCallbackCtx(
+    data: string,
+    params: BroadcastParams | null,
+    overrides: Record<string, unknown> = {},
+    messageId = params?.preview_message_id ?? 1,
+  ) {
     return createCtx({
-      callbackQuery: { data },
+      callbackQuery: {
+        data,
+        message: { message_id: messageId },
+      },
       session: broadcastSession(params),
       answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
+      editMessageReplyMarkup: vi.fn().mockResolvedValue(undefined),
       ...overrides,
     })
   }
@@ -174,6 +183,7 @@ describe(BroadcastHandler.name, () => {
 
       expect(params.step).toBe('confirm')
       expect(params.messages.es).toBe('Mensaje en español')
+      expect(params.preview_message_id).toBe(1)
       expect(ctx.reply).toHaveBeenCalledWith(
         expect.stringContaining('Broadcast Preview'),
         expect.objectContaining({ parse_mode: 'HTML' }),
@@ -232,7 +242,7 @@ describe(BroadcastHandler.name, () => {
         step: 'prompt_es',
         messages: { pt: 'Mensagem <b>PT</b>', en: 'Message EN', es: null },
       }
-      const reply = vi.fn().mockResolvedValue(undefined)
+      const reply = vi.fn().mockResolvedValue({ message_id: 1 })
       const ctx = createCtx({
         session: broadcastSession(params),
         message: { text: 'Mensaje ES' },
@@ -275,7 +285,7 @@ describe(BroadcastHandler.name, () => {
         replyCount += 1
         return replyCount > 2
           ? Promise.reject(new Error('Unexpected extra reply'))
-          : Promise.resolve()
+          : Promise.resolve({ message_id: 1 })
       })
 
       const ctx = createCtx({
@@ -295,6 +305,50 @@ describe(BroadcastHandler.name, () => {
         reply_markup: expect.any(InlineKeyboard),
       })
     })
+    it('should preserve HTML entities when splitting long previews', async () => {
+      const ptMessage = `a${'<'.repeat(1000)}`
+      const params: BroadcastParams = {
+        step: 'prompt_es',
+        messages: { pt: ptMessage, en: null, es: null },
+      }
+      const reply = vi.fn().mockResolvedValue({ message_id: 1 })
+      const ctx = createCtx({
+        session: broadcastSession(params),
+        message: { text: 'ES' },
+        reply,
+      })
+
+      await createHandler().events['msg:text'](ctx)
+
+      expect(reply.mock.calls.length).toBeGreaterThan(1)
+      for (const [chunk] of reply.mock.calls) {
+        expect(chunk).not.toMatch(/&(?!(?:#\d+|#x[\da-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);)/)
+      }
+      expect(reply.mock.calls[reply.mock.calls.length - 1][1]).toEqual({
+        parse_mode: 'HTML',
+        reply_markup: expect.any(InlineKeyboard),
+      })
+    })
+
+    it('should keep the draft editable if preview delivery fails', async () => {
+      const params: BroadcastParams = {
+        step: 'prompt_es',
+        messages: { pt: 'PT', en: 'EN', es: null },
+      }
+      const reply = vi.fn().mockRejectedValueOnce(new Error('Telegram error'))
+      const ctx = createCtx({
+        session: broadcastSession(params),
+        message: { text: 'Mensaje ES' },
+        reply,
+      })
+
+      await expect(createHandler().events['msg:text'](ctx)).rejects.toThrow('Telegram error')
+
+      expect(params.step).toBe('prompt_es')
+      expect(params.messages.pt).toBe('PT')
+      expect(params.messages.en).toBe('EN')
+      expect(params.preview_message_id).toBeNull()
+    })
   })
 
   describe('events[\'callback_query\']', () => {
@@ -302,11 +356,15 @@ describe(BroadcastHandler.name, () => {
       const ctx = createCallbackCtx('broadcast_cancel', {
         step: 'confirm',
         messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
       })
 
       await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_cancelled')
       expect(ctx.session.command).toBeNull()
       expect(ctx.session.params).toBeNull()
@@ -316,6 +374,7 @@ describe(BroadcastHandler.name, () => {
       const ctx = createCallbackCtx('broadcast_confirm', {
         step: 'confirm',
         messages: { pt: null, en: null, es: null },
+        preview_message_id: 1,
       })
 
       await createHandler().events.callback_query(ctx)
@@ -336,14 +395,60 @@ describe(BroadcastHandler.name, () => {
       const ctx = createCallbackCtx('broadcast_confirm', {
         step: 'confirm',
         messages: { pt: 'Mensagem PT', en: 'Message EN', es: 'Mensaje ES' },
+        preview_message_id: 1,
       })
 
       await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_started')
       expect(sendMessageMock).toHaveBeenCalledTimes(3)
       expect(ctx.reply).toHaveBeenCalledWith(expect.stringContaining('broadcast_completed'))
+    })
+
+    it('should reject confirm callbacks from an older preview', async () => {
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 2,
+      }
+      const ctx = createCallbackCtx('broadcast_confirm', params, {}, 1)
+      const handler = createHandler()
+      const startBroadcastSpy = vi.fn()
+      const internals = handler as unknown as { startBroadcast: typeof startBroadcastSpy }
+      internals.startBroadcast = startBroadcastSpy
+
+      await handler.events.callback_query(ctx)
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
+      expect(startBroadcastSpy).not.toHaveBeenCalled()
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
+      expect(ctx.session.params).toBe(params)
+    })
+
+    it('should reject cancel callbacks from an older preview', async () => {
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 2,
+      }
+      const ctx = createCallbackCtx('broadcast_cancel', params, {}, 1)
+
+      await createHandler().events.callback_query(ctx)
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
+      expect(ctx.session.command).toBe(CommandEnum.Broadcast)
+      expect(ctx.session.params).toBe(params)
     })
 
     it('should mark users as blocked on 403 errors', async () => {
@@ -362,6 +467,7 @@ describe(BroadcastHandler.name, () => {
         {
           step: 'confirm',
           messages: { pt: 'PT', en: 'EN', es: null },
+          preview_message_id: 1,
         },
         {
           t: (key: string) => key === 'broadcast_completed'
@@ -380,6 +486,25 @@ describe(BroadcastHandler.name, () => {
       expect(summaryCall?.[0]).toBe('✅ Sent: 1, Failed: 0, Blocked: 1')
     })
 
+    it('should preserve surrogate pairs when splitting broadcast messages', async () => {
+      mockActiveUsers([
+        createUser(100, LanguageEnum.Portuguese),
+      ])
+
+      const ctx = createCallbackCtx('broadcast_confirm', {
+        step: 'confirm',
+        messages: { pt: `a${'😀'.repeat(2000)}`, en: null, es: null },
+        preview_message_id: 1,
+      })
+
+      await createHandler().events.callback_query(ctx)
+
+      expect(sendMessageMock.mock.calls.map(call => call[1])).toEqual([
+        `a${'😀'.repeat(1999)}`,
+        '😀',
+      ])
+    })
+
     it('should use fallback language when user language message is not available', async () => {
       mockActiveUsers([
         createUser(100, LanguageEnum.Portuguese),
@@ -388,6 +513,7 @@ describe(BroadcastHandler.name, () => {
       const ctx = createCallbackCtx('broadcast_confirm', {
         step: 'confirm',
         messages: { pt: null, en: 'English fallback', es: null },
+        preview_message_id: 1,
       })
 
       await createHandler().events.callback_query(ctx)
