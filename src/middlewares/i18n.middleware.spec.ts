@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { UserEntity } from '../entities/user.entity'
 import { LanguageEnum } from '../enums/language.enum'
 import { userRepository } from '../repositories'
 import { i18nMiddleware, locales } from './i18n.middleware'
@@ -110,7 +111,7 @@ describe(i18nMiddleware.name, () => {
   it('should fallback to english if from becomes unavailable during user lookup', async () => {
     vi.mocked(userRepository.findByTelegramId).mockImplementationOnce(async () => {
       ctx.from = undefined
-      return { language: undefined } as any
+      return new UserEntity({ language: undefined })
     })
 
     await i18nMiddleware(ctx, next)

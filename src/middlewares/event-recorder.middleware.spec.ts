@@ -1,8 +1,26 @@
+import type { CustomContext } from '../types/custom-context.type'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { logger } from '../config/logger'
 import { EventEnum } from '../enums/event.enum'
 import { eventRepository } from '../repositories'
 import { eventRecorderMiddleware } from './event-recorder.middleware'
+
+interface TestContext {
+  from?: { id: number }
+  message?: {
+    text?: string
+    document?: {
+      mime_type?: string
+    }
+  }
+  callbackQuery?: {
+    data?: string
+  }
+}
+
+function createContext(overrides: TestContext): CustomContext {
+  return overrides as unknown as CustomContext
+}
 
 vi.mock('../config/logger', () => ({
   logger: {
@@ -24,14 +42,14 @@ describe(eventRecorderMiddleware.name, () => {
     vi.clearAllMocks()
   })
 
-  async function expectNoEventRecorded(ctx: any) {
-    await eventRecorderMiddleware(ctx, next)
+  async function expectNoEventRecorded(overrides: TestContext) {
+    await eventRecorderMiddleware(createContext(overrides), next)
     expect(next).toHaveBeenCalled()
     expect(eventRepository.insertMany).not.toHaveBeenCalled()
   }
 
-  async function expectRecordedEvents(ctx: any, expectedEvents: unknown[]) {
-    await eventRecorderMiddleware(ctx, next)
+  async function expectRecordedEvents(overrides: TestContext, expectedEvents: unknown[]) {
+    await eventRecorderMiddleware(createContext(overrides), next)
     expect(next).toHaveBeenCalled()
     expect(eventRepository.insertMany).toHaveBeenCalledWith(expectedEvents)
   }
@@ -138,10 +156,10 @@ describe(eventRecorderMiddleware.name, () => {
     const error = new Error('Database error')
     vi.mocked(eventRepository.insertMany).mockRejectedValueOnce(error)
 
-    const ctx: any = {
+    const ctx = createContext({
       from: { id: 123 },
       message: { text: '/start' },
-    }
+    })
 
     await eventRecorderMiddleware(ctx, next)
 

@@ -1,23 +1,29 @@
-import type { UserEntity } from '../entities/user.entity'
+import type { User } from 'grammy/types'
+import { ObjectId } from 'mongodb'
 import cron from 'node-cron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { bot } from '../config/bot'
 import { logger } from '../config/logger'
+import { UserEntity } from '../entities/user.entity'
 import { LanguageEnum } from '../enums/language.enum'
 import { locales } from '../middlewares/i18n.middleware'
 import { userRepository } from '../repositories'
 import { initReengagementJob } from './reengagement.job'
 
-vi.mock('node-cron', () => ({
-  default: {
-    schedule: vi.fn((_cronExp, callback) => {
-      ; (globalThis as any).cronCallback = callback
-    }),
-  },
+const firstUserId = new ObjectId('000000000000000000000001')
+const secondUserId = new ObjectId('000000000000000000000002')
+
+const { cronCallback, setTimeoutMock } = vi.hoisted(() => ({
+  cronCallback: { current: undefined as (() => Promise<void>) | undefined },
+  setTimeoutMock: vi.fn(),
 }))
 
-const { setTimeoutMock } = vi.hoisted(() => ({
-  setTimeoutMock: vi.fn(),
+vi.mock('node-cron', () => ({
+  default: {
+    schedule: vi.fn((_cronExp: string, callback: () => Promise<void>) => {
+      cronCallback.current = callback
+    }),
+  },
 }))
 
 vi.mock('node:timers/promises', () => ({
@@ -46,28 +52,37 @@ vi.mock('../repositories', () => ({
   },
 }))
 
-function inactiveUser(overrides: Partial<UserEntity> = {}): Partial<UserEntity> {
+function telegramUser(id: number): User {
   return {
-    _id: 'user1' as any,
-    telegram_user: { id: 123 } as any,
-    language: LanguageEnum.English,
-    ...overrides,
+    id,
+    is_bot: false,
+    first_name: `User ${id}`,
   }
 }
 
-function mockInactiveUsers(users: Partial<UserEntity>[]) {
-  vi.mocked(userRepository.findInactiveUsers).mockResolvedValue({
-    async* [Symbol.asyncIterator]() {
-      for (const user of users) {
-        yield user
-      }
-    },
-  } as any)
+function inactiveUser(overrides: Partial<UserEntity> = {}): UserEntity {
+  return new UserEntity({
+    _id: firstUserId,
+    telegram_user: telegramUser(123),
+    language: LanguageEnum.English,
+    ...overrides,
+  })
+}
+
+function mockInactiveUsers(users: UserEntity[]) {
+  vi.mocked(userRepository.findInactiveUsers).mockResolvedValue((async function* () {
+    for (const user of users) {
+      yield user
+    }
+  })())
 }
 
 async function runJob() {
   initReengagementJob()
-  const callback = (globalThis as any).cronCallback
+  const callback = cronCallback.current
+  if (!callback) {
+    throw new Error('Cron callback was not registered')
+  }
   await callback()
 }
 
@@ -85,8 +100,8 @@ describe('reengagementJob', () => {
     mockInactiveUsers([
       inactiveUser(),
       inactiveUser({
-        _id: 'user2' as any,
-        telegram_user: { id: 456 } as any,
+        _id: secondUserId,
+        telegram_user: telegramUser(456),
         language: LanguageEnum.Portuguese,
       }),
     ])
@@ -108,8 +123,8 @@ describe('reengagementJob', () => {
     mockInactiveUsers([
       inactiveUser({ telegram_user: null }),
       inactiveUser({
-        _id: 'user2' as any,
-        telegram_user: { id: 789 } as any,
+        _id: secondUserId,
+        telegram_user: telegramUser(789),
         language: 'unknown' as LanguageEnum,
       }),
     ])
@@ -128,8 +143,8 @@ describe('reengagementJob', () => {
     mockInactiveUsers([
       inactiveUser(),
       inactiveUser({
-        _id: 'user2' as any,
-        telegram_user: { id: 456 } as any,
+        _id: secondUserId,
+        telegram_user: telegramUser(456),
         language: LanguageEnum.Portuguese,
       }),
     ])
@@ -157,7 +172,7 @@ describe('reengagementJob', () => {
     ],
   ])('should mark the user as bot blocked when Telegram returns %s', async (_label, error) => {
     vi.mocked(bot.api.sendMessage).mockRejectedValueOnce(error)
-    vi.mocked(userRepository.updateById).mockResolvedValueOnce({} as any)
+    vi.mocked(userRepository.updateById).mockResolvedValueOnce(null)
 
     mockInactiveUsers([
       inactiveUser(),
@@ -169,7 +184,7 @@ describe('reengagementJob', () => {
       { userId: 123 },
       'User blocked the bot, marking as inactive for re-engagement',
     )
-    expect(userRepository.updateById).toHaveBeenCalledWith('user1', { is_bot_blocked: true })
+    expect(userRepository.updateById).toHaveBeenCalledWith(firstUserId, { is_bot_blocked: true })
     expect(logger.error).not.toHaveBeenCalled()
   })
 

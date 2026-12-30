@@ -1,4 +1,6 @@
+import { ObjectId } from 'mongodb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { UserEntity } from '../entities/user.entity'
 import { LanguageEnum } from '../enums/language.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { userRepository } from '../repositories'
@@ -262,15 +264,15 @@ describe(usageLimitMiddleware.name, () => {
     const oldDate = new Date()
     oldDate.setDate(oldDate.getDate() - 31)
 
-    const user = {
-      _id: 'user-id',
+    const user = new UserEntity({
+      _id: new ObjectId(),
       plan_type: PlanTypeEnum.Free,
       plan_started_at: oldDate,
       is_blocked: false,
       daily_usage_count: 0,
       last_usage_date: '2024-01-15',
-    }
-    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user as any)
+    })
+    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user)
 
     const middleware = usageLimitMiddleware(handler)
     await middleware(ctx, next)
@@ -283,15 +285,15 @@ describe(usageLimitMiddleware.name, () => {
     const boundaryDate = new Date()
     boundaryDate.setDate(boundaryDate.getDate() - 30)
 
-    const user = {
-      _id: 'user-id',
+    const user = new UserEntity({
+      _id: new ObjectId(),
       plan_type: PlanTypeEnum.Pro,
       plan_started_at: boundaryDate,
       is_blocked: false,
       daily_usage_count: 0,
       last_usage_date: '2024-01-15',
-    }
-    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user as any)
+    })
+    vi.mocked(userRepository.findByTelegramId).mockResolvedValueOnce(user)
 
     const middleware = usageLimitMiddleware(handler)
     await middleware(ctx, next)
