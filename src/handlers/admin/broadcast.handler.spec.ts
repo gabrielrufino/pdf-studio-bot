@@ -27,6 +27,45 @@ describe(BroadcastHandler.name, () => {
     vi.clearAllMocks()
   })
 
+  function createCtx(overrides: Record<string, unknown> = {}) {
+    return {
+      t: (key: string) => key,
+      session: { command: null, params: null },
+      reply: vi.fn().mockResolvedValue(undefined),
+      ...overrides,
+    } as unknown as CustomContext
+  }
+
+  function broadcastSession(params: BroadcastParams | null) {
+    return { command: CommandEnum.Broadcast, params }
+  }
+
+  function createCallbackCtx(data: string, params: BroadcastParams | null, overrides: Record<string, unknown> = {}) {
+    return createCtx({
+      callbackQuery: { data },
+      session: broadcastSession(params),
+      answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
+      ...overrides,
+    })
+  }
+
+  function createHandler() {
+    return new BroadcastHandler(userRepositoryMock, botMock)
+  }
+
+  function createUser(id: number, language: LanguageEnum) {
+    return new UserEntity({
+      telegram_user: { id, is_bot: false, first_name: `User${id}` } as UserEntity['telegram_user'],
+      language,
+    })
+  }
+
+  function mockActiveUsers(users: UserEntity[]) {
+    vi.mocked(userRepositoryMock.findActiveUsers).mockResolvedValue((async function* () {
+      for (const user of users) yield user
+    })())
+  }
+
   it('should have correct command and no usage limits', () => {
     const handler = new BroadcastHandler(userRepositoryMock, botMock)
     expect(handler.command).toBe(CommandEnum.Broadcast)
@@ -46,25 +85,17 @@ describe(BroadcastHandler.name, () => {
 
   describe(BroadcastHandler.prototype.onCommand.name, () => {
     it('should set session command to Broadcast', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: null, params: null },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCtx()
 
-      await new BroadcastHandler(userRepositoryMock, botMock).onCommand(ctx)
+      await createHandler().onCommand(ctx)
 
       expect(ctx.session.command).toBe(CommandEnum.Broadcast)
     })
 
     it('should initialize broadcast params with step prompt_pt', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: null, params: null },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCtx()
 
-      await new BroadcastHandler(userRepositoryMock, botMock).onCommand(ctx)
+      await createHandler().onCommand(ctx)
 
       expect(ctx.session.params).toEqual({
         step: 'prompt_pt',
@@ -73,25 +104,16 @@ describe(BroadcastHandler.name, () => {
     })
 
     it('should reply with broadcast_prompt_pt', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: null, params: null },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCtx()
 
-      await new BroadcastHandler(userRepositoryMock, botMock).onCommand(ctx)
+      await createHandler().onCommand(ctx)
 
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_prompt_pt', { parse_mode: 'HTML' })
     })
 
     it('should ignore the command when already broadcasting', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: null, params: null },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
-
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
+      const ctx = createCtx()
+      const handler = createHandler()
       const internals = handler as unknown as { isBroadcasting: boolean }
       internals.isBroadcasting = true
 
@@ -109,15 +131,12 @@ describe(BroadcastHandler.name, () => {
         step: 'prompt_pt',
         messages: { pt: null, en: null, es: null },
       }
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
+      const ctx = createCtx({
+        session: broadcastSession(params),
         message: { text: 'Mensagem em português' },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
+      await createHandler().events['msg:text'](ctx)
 
       expect(params.step).toBe('prompt_en')
       expect(params.messages.pt).toBe('Mensagem em português')
@@ -129,15 +148,12 @@ describe(BroadcastHandler.name, () => {
         step: 'prompt_en',
         messages: { pt: 'PT', en: null, es: null },
       }
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
+      const ctx = createCtx({
+        session: broadcastSession(params),
         message: { text: 'Message in English' },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
+      await createHandler().events['msg:text'](ctx)
 
       expect(params.step).toBe('prompt_es')
       expect(params.messages.en).toBe('Message in English')
@@ -149,15 +165,12 @@ describe(BroadcastHandler.name, () => {
         step: 'prompt_es',
         messages: { pt: 'PT', en: 'EN', es: null },
       }
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
+      const ctx = createCtx({
+        session: broadcastSession(params),
         message: { text: 'Mensaje en español' },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
+      await createHandler().events['msg:text'](ctx)
 
       expect(params.step).toBe('confirm')
       expect(params.messages.es).toBe('Mensaje en español')
@@ -167,54 +180,29 @@ describe(BroadcastHandler.name, () => {
       )
     })
 
-    it('should skip step when /skip is received', async () => {
+    it.each(['/skip', '/skip@pdf_studio_bot'])('should skip step when %s is received', async (text) => {
       const params: BroadcastParams = {
         step: 'prompt_pt',
         messages: { pt: null, en: null, es: null },
       }
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
-        message: { text: '/skip' },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCtx({
+        session: broadcastSession(params),
+        message: { text },
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
-
-      expect(params.step).toBe('prompt_en')
-      expect(params.messages.pt).toBeNull()
-    })
-
-    it('should skip step when /skip@botname is received', async () => {
-      const params: BroadcastParams = {
-        step: 'prompt_pt',
-        messages: { pt: null, en: null, es: null },
-      }
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
-        message: { text: '/skip@pdf_studio_bot' },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
-
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
+      await createHandler().events['msg:text'](ctx)
 
       expect(params.step).toBe('prompt_en')
       expect(params.messages.pt).toBeNull()
     })
 
     it('should ignore messages when session params are null', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params: null },
+      const ctx = createCtx({
+        session: broadcastSession(null),
         message: { text: 'test' },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
+      await createHandler().events['msg:text'](ctx)
 
       expect(ctx.reply).not.toHaveBeenCalled()
     })
@@ -224,14 +212,11 @@ describe(BroadcastHandler.name, () => {
         step: 'confirm',
         messages: { pt: 'PT', en: 'EN', es: 'ES' },
       }
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
+      const ctx = createCtx({
+        session: broadcastSession(params),
         message: { text: 'extra message' },
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
-
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
+      })
+      const handler = createHandler()
       const advanceStepSpy = vi.fn()
       const internals = handler as unknown as { advanceStep: typeof advanceStepSpy }
       internals.advanceStep = advanceStepSpy
@@ -248,15 +233,13 @@ describe(BroadcastHandler.name, () => {
         messages: { pt: 'Mensagem <b>PT</b>', en: 'Message EN', es: null },
       }
       const reply = vi.fn().mockResolvedValue(undefined)
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
+      const ctx = createCtx({
+        session: broadcastSession(params),
         message: { text: 'Mensaje ES' },
         reply,
-      } as unknown as CustomContext
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
+      await createHandler().events['msg:text'](ctx)
 
       const expectedPreview = [
         '📢 <b>Broadcast Preview</b>\n',
@@ -295,15 +278,13 @@ describe(BroadcastHandler.name, () => {
           : Promise.resolve()
       })
 
-      const ctx = {
-        t: (key: string) => key,
-        session: { command: CommandEnum.Broadcast, params },
+      const ctx = createCtx({
+        session: broadcastSession(params),
         message: { text: esMessage },
         reply,
-      } as unknown as CustomContext
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events['msg:text'](ctx)
+      await createHandler().events['msg:text'](ctx)
 
       expect(reply).toHaveBeenCalledTimes(2)
       expect(reply.mock.calls[0][0]).toContain(ptMessage)
@@ -318,22 +299,12 @@ describe(BroadcastHandler.name, () => {
 
   describe('events[\'callback_query\']', () => {
     it('should cancel broadcast on broadcast_cancel callback', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'broadcast_cancel' },
-        session: {
-          command: CommandEnum.Broadcast,
-          params: {
-            step: 'confirm',
-            messages: { pt: 'PT', en: null, es: null },
-          },
-        },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCallbackCtx('broadcast_cancel', {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_cancelled')
@@ -342,22 +313,12 @@ describe(BroadcastHandler.name, () => {
     })
 
     it('should reject broadcast_confirm when no messages are provided', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'broadcast_confirm' },
-        session: {
-          command: CommandEnum.Broadcast,
-          params: {
-            step: 'confirm',
-            messages: { pt: null, en: null, es: null },
-          },
-        },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCallbackCtx('broadcast_confirm', {
+        step: 'confirm',
+        messages: { pt: null, en: null, es: null },
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_no_messages')
@@ -367,41 +328,17 @@ describe(BroadcastHandler.name, () => {
     })
 
     it('should start broadcast on broadcast_confirm callback', async () => {
-      const mockUsers = [
-        new UserEntity({
-          telegram_user: { id: 100, is_bot: false, first_name: 'User1' } as UserEntity['telegram_user'],
-          language: LanguageEnum.Portuguese,
-        }),
-        new UserEntity({
-          telegram_user: { id: 200, is_bot: false, first_name: 'User2' } as UserEntity['telegram_user'],
-          language: LanguageEnum.English,
-        }),
-        new UserEntity({
-          telegram_user: { id: 300, is_bot: false, first_name: 'User3' } as UserEntity['telegram_user'],
-          language: LanguageEnum.Spanish,
-        }),
-      ]
+      mockActiveUsers([
+        createUser(100, LanguageEnum.Portuguese),
+        createUser(200, LanguageEnum.English),
+        createUser(300, LanguageEnum.Spanish),
+      ])
+      const ctx = createCallbackCtx('broadcast_confirm', {
+        step: 'confirm',
+        messages: { pt: 'Mensagem PT', en: 'Message EN', es: 'Mensaje ES' },
+      })
 
-      vi.mocked(userRepositoryMock.findActiveUsers).mockResolvedValue((async function* () {
-        for (const u of mockUsers) yield u
-      })())
-
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'broadcast_confirm' },
-        session: {
-          command: CommandEnum.Broadcast,
-          params: {
-            step: 'confirm',
-            messages: { pt: 'Mensagem PT', en: 'Message EN', es: 'Mensaje ES' },
-          },
-        },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
-
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_started')
@@ -410,45 +347,31 @@ describe(BroadcastHandler.name, () => {
     })
 
     it('should mark users as blocked on 403 errors', async () => {
-      const mockUsers = [
-        new UserEntity({
-          telegram_user: { id: 100, is_bot: false, first_name: 'User1' } as UserEntity['telegram_user'],
-          language: LanguageEnum.Portuguese,
-        }),
-        new UserEntity({
-          telegram_user: { id: 200, is_bot: false, first_name: 'User2' } as UserEntity['telegram_user'],
-          language: LanguageEnum.English,
-        }),
-      ]
-
-      vi.mocked(userRepositoryMock.findActiveUsers).mockResolvedValue((async function* () {
-        for (const u of mockUsers) yield u
-      })())
+      mockActiveUsers([
+        createUser(100, LanguageEnum.Portuguese),
+        createUser(200, LanguageEnum.English),
+      ])
 
       sendMessageMock
         .mockRejectedValueOnce({ error_code: 403, message: 'bot was blocked by the user' })
         .mockResolvedValueOnce(undefined)
 
       const replyMock = vi.fn().mockResolvedValue(undefined)
-
-      const ctx = {
-        t: (key: string) => key === 'broadcast_completed'
-          ? '✅ Sent: {sent}, Failed: {failed}, Blocked: {blocked}'
-          : key,
-        callbackQuery: { data: 'broadcast_confirm' },
-        session: {
-          command: CommandEnum.Broadcast,
-          params: {
-            step: 'confirm',
-            messages: { pt: 'PT', en: 'EN', es: null },
-          },
+      const ctx = createCallbackCtx(
+        'broadcast_confirm',
+        {
+          step: 'confirm',
+          messages: { pt: 'PT', en: 'EN', es: null },
         },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: replyMock,
-      } as unknown as CustomContext
+        {
+          t: (key: string) => key === 'broadcast_completed'
+            ? '✅ Sent: {sent}, Failed: {failed}, Blocked: {blocked}'
+            : key,
+          reply: replyMock,
+        },
+      )
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       const summaryCall = replyMock.mock.calls.find(
         call => typeof call[0] === 'string' && call[0].includes('Sent:'),
@@ -458,33 +381,16 @@ describe(BroadcastHandler.name, () => {
     })
 
     it('should use fallback language when user language message is not available', async () => {
-      const mockUsers = [
-        new UserEntity({
-          telegram_user: { id: 100, is_bot: false, first_name: 'User1' } as UserEntity['telegram_user'],
-          language: LanguageEnum.Portuguese,
-        }),
-      ]
+      mockActiveUsers([
+        createUser(100, LanguageEnum.Portuguese),
+      ])
 
-      vi.mocked(userRepositoryMock.findActiveUsers).mockResolvedValue((async function* () {
-        for (const u of mockUsers) yield u
-      })())
+      const ctx = createCallbackCtx('broadcast_confirm', {
+        step: 'confirm',
+        messages: { pt: null, en: 'English fallback', es: null },
+      })
 
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'broadcast_confirm' },
-        session: {
-          command: CommandEnum.Broadcast,
-          params: {
-            step: 'confirm',
-            messages: { pt: null, en: 'English fallback', es: null },
-          },
-        },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
-
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(sendMessageMock).toHaveBeenCalledWith(
         100,
@@ -494,16 +400,9 @@ describe(BroadcastHandler.name, () => {
     })
 
     it('should answer callback query for unknown callback data', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'some_other_callback' },
-        session: { command: CommandEnum.Broadcast, params: null },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCallbackCtx('some_other_callback', null)
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
       expect(ctx.reply).not.toHaveBeenCalled()
@@ -511,16 +410,13 @@ describe(BroadcastHandler.name, () => {
 
     it('should ignore callbacks without data', async () => {
       const answerCallbackQuery = vi.fn().mockResolvedValue(undefined)
-      const ctx = {
-        t: (key: string) => key,
+      const ctx = createCtx({
         callbackQuery: {},
-        session: { command: CommandEnum.Broadcast, params: null },
+        session: broadcastSession(null),
         answerCallbackQuery,
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      })
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(answerCallbackQuery).not.toHaveBeenCalled()
     })
@@ -532,15 +428,11 @@ describe(BroadcastHandler.name, () => {
       }
       const answerCallbackQuery = vi.fn().mockResolvedValue(undefined)
       const reply = vi.fn().mockResolvedValue(undefined)
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'broadcast_confirm' },
-        session: { command: CommandEnum.Broadcast, params },
+      const ctx = createCallbackCtx('broadcast_confirm', params, {
         answerCallbackQuery,
         reply,
-      } as unknown as CustomContext
-
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
+      })
+      const handler = createHandler()
       const startBroadcastSpy = vi.fn()
       const internals = handler as unknown as { startBroadcast: typeof startBroadcastSpy }
       internals.startBroadcast = startBroadcastSpy
@@ -557,16 +449,9 @@ describe(BroadcastHandler.name, () => {
         step: 'confirm',
         messages: { pt: 'PT', en: null, es: null },
       }
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'some_other_callback' },
-        session: { command: CommandEnum.Broadcast, params },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCallbackCtx('some_other_callback', params)
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
       expect(ctx.reply).not.toHaveBeenCalled()
@@ -575,16 +460,9 @@ describe(BroadcastHandler.name, () => {
     })
 
     it('should ignore broadcast_cancel when session params are null', async () => {
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'broadcast_cancel' },
-        session: { command: CommandEnum.Broadcast, params: null },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCallbackCtx('broadcast_cancel', null)
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
       expect(ctx.reply).not.toHaveBeenCalled()
@@ -597,16 +475,9 @@ describe(BroadcastHandler.name, () => {
         step: 'prompt_pt',
         messages: { pt: null, en: null, es: null },
       }
-      const ctx = {
-        t: (key: string) => key,
-        callbackQuery: { data: 'broadcast_cancel' },
-        session: { command: CommandEnum.Broadcast, params },
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createCallbackCtx('broadcast_cancel', params)
 
-      const handler = new BroadcastHandler(userRepositoryMock, botMock)
-      await handler.events.callback_query(ctx)
+      await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
       expect(ctx.reply).not.toHaveBeenCalled()

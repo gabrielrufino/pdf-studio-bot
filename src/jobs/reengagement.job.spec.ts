@@ -46,6 +46,15 @@ vi.mock('../repositories', () => ({
   },
 }))
 
+function inactiveUser(overrides: Partial<UserEntity> = {}): Partial<UserEntity> {
+  return {
+    _id: 'user1' as any,
+    telegram_user: { id: 123 } as any,
+    language: LanguageEnum.English,
+    ...overrides,
+  }
+}
+
 function mockInactiveUsers(users: Partial<UserEntity>[]) {
   vi.mocked(userRepository.findInactiveUsers).mockResolvedValue({
     async* [Symbol.asyncIterator]() {
@@ -74,16 +83,12 @@ describe('reengagementJob', () => {
 
   it('should send re-engagement messages to inactive users', async () => {
     mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: { id: 123 } as any,
-        language: LanguageEnum.English,
-      },
-      {
+      inactiveUser(),
+      inactiveUser({
         _id: 'user2' as any,
         telegram_user: { id: 456 } as any,
         language: LanguageEnum.Portuguese,
-      },
+      }),
     ])
 
     await runJob()
@@ -101,16 +106,12 @@ describe('reengagementJob', () => {
 
   it('should skip users without telegram id and fall back to English translations', async () => {
     mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: null,
-        language: LanguageEnum.English,
-      },
-      {
+      inactiveUser({ telegram_user: null }),
+      inactiveUser({
         _id: 'user2' as any,
         telegram_user: { id: 789 } as any,
         language: 'unknown' as LanguageEnum,
-      },
+      }),
     ])
 
     await runJob()
@@ -125,16 +126,12 @@ describe('reengagementJob', () => {
     vi.mocked(bot.api.sendMessage).mockRejectedValueOnce(error).mockResolvedValueOnce({} as any)
 
     mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: { id: 123 } as any,
-        language: LanguageEnum.English,
-      },
-      {
+      inactiveUser(),
+      inactiveUser({
         _id: 'user2' as any,
         telegram_user: { id: 456 } as any,
         language: LanguageEnum.Portuguese,
-      },
+      }),
     ])
 
     await runJob()
@@ -149,40 +146,21 @@ describe('reengagementJob', () => {
     )
   })
 
-  it('should mark the user as bot blocked when Telegram returns error_code 403', async () => {
-    const error = { error_code: 403 }
+  it.each([
+    [
+      'error_code 403',
+      { error_code: 403 },
+    ],
+    [
+      'the blocked message',
+      new Error('Forbidden: bot was blocked by the user'),
+    ],
+  ])('should mark the user as bot blocked when Telegram returns %s', async (_label, error) => {
     vi.mocked(bot.api.sendMessage).mockRejectedValueOnce(error)
     vi.mocked(userRepository.updateById).mockResolvedValueOnce({} as any)
 
     mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: { id: 123 } as any,
-        language: LanguageEnum.English,
-      },
-    ])
-
-    await runJob()
-
-    expect(logger.info).toHaveBeenCalledWith(
-      { userId: 123 },
-      'User blocked the bot, marking as inactive for re-engagement',
-    )
-    expect(userRepository.updateById).toHaveBeenCalledWith('user1', { is_bot_blocked: true })
-    expect(logger.error).not.toHaveBeenCalled()
-  })
-
-  it('should mark the user as bot blocked when the error message says the bot was blocked', async () => {
-    const error = new Error('Forbidden: bot was blocked by the user')
-    vi.mocked(bot.api.sendMessage).mockRejectedValueOnce(error)
-    vi.mocked(userRepository.updateById).mockResolvedValueOnce({} as any)
-
-    mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: { id: 123 } as any,
-        language: LanguageEnum.English,
-      },
+      inactiveUser(),
     ])
 
     await runJob()
@@ -202,11 +180,7 @@ describe('reengagementJob', () => {
     vi.mocked(userRepository.updateById).mockRejectedValueOnce(dbError)
 
     mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: { id: 123 } as any,
-        language: LanguageEnum.English,
-      },
+      inactiveUser(),
     ])
 
     await runJob()
@@ -221,11 +195,7 @@ describe('reengagementJob', () => {
     vi.mocked(bot.api.sendMessage).mockRejectedValueOnce(null)
 
     mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: { id: 123 } as any,
-        language: LanguageEnum.English,
-      },
+      inactiveUser(),
     ])
 
     await runJob()
@@ -242,11 +212,7 @@ describe('reengagementJob', () => {
     vi.mocked(bot.api.sendMessage).mockRejectedValueOnce(error)
 
     mockInactiveUsers([
-      {
-        _id: 'user1' as any,
-        telegram_user: { id: 123 } as any,
-        language: LanguageEnum.English,
-      },
+      inactiveUser(),
     ])
 
     await runJob()

@@ -24,20 +24,26 @@ describe(eventRecorderMiddleware.name, () => {
     vi.clearAllMocks()
   })
 
-  it('should call next if ctx.from is missing', async () => {
-    const ctx: any = {}
+  async function expectNoEventRecorded(ctx: any) {
     await eventRecorderMiddleware(ctx, next)
     expect(next).toHaveBeenCalled()
     expect(eventRepository.insertMany).not.toHaveBeenCalled()
+  }
+
+  async function expectRecordedEvents(ctx: any, expectedEvents: unknown[]) {
+    await eventRecorderMiddleware(ctx, next)
+    expect(next).toHaveBeenCalled()
+    expect(eventRepository.insertMany).toHaveBeenCalledWith(expectedEvents)
+  }
+
+  it('should call next if ctx.from is missing', async () => {
+    await expectNoEventRecorded({})
   })
 
   it('should skip event recording when ctx.from is missing even for commands', async () => {
-    const ctx: any = {
+    await expectNoEventRecorded({
       message: { text: '/start' },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalledTimes(1)
-    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+    })
   })
 
   it('should only map commands and buttons that have a matching event', async () => {
@@ -53,91 +59,79 @@ describe(eventRecorderMiddleware.name, () => {
   })
 
   it('should record specific CommandStart if message text starts with /start', async () => {
-    const ctx: any = {
-      from: { id: 123 },
-      message: { text: '/start' },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalled()
-    expect(eventRepository.insertMany).toHaveBeenCalledWith([
-      expect.objectContaining({
-        event: EventEnum.CommandStart,
-        telegram_user: { id: 123 },
-      }),
-    ])
+    await expectRecordedEvents(
+      {
+        from: { id: 123 },
+        message: { text: '/start' },
+      },
+      [
+        expect.objectContaining({
+          event: EventEnum.CommandStart,
+          telegram_user: { id: 123 },
+        }),
+      ],
+    )
   })
 
   it('should record specific ButtonPro if callbackQuery data is pro', async () => {
-    const ctx: any = {
-      from: { id: 123 },
-      callbackQuery: { data: 'pro' },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalled()
-    expect(eventRepository.insertMany).toHaveBeenCalledWith([
-      expect.objectContaining({
-        event: EventEnum.ButtonPro,
-        telegram_user: { id: 123 },
-      }),
-    ])
+    await expectRecordedEvents(
+      {
+        from: { id: 123 },
+        callbackQuery: { data: 'pro' },
+      },
+      [
+        expect.objectContaining({
+          event: EventEnum.ButtonPro,
+          telegram_user: { id: 123 },
+        }),
+      ],
+    )
   })
 
   it('should record FileReceived if document is present', async () => {
-    const ctx: any = {
-      from: { id: 123 },
-      message: {
-        document: { mime_type: 'application/pdf' },
+    await expectRecordedEvents(
+      {
+        from: { id: 123 },
+        message: {
+          document: { mime_type: 'application/pdf' },
+        },
       },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalled()
-    expect(eventRepository.insertMany).toHaveBeenCalledWith([
-      expect.objectContaining({
-        event: EventEnum.FileReceived,
-        telegram_user: { id: 123 },
-        metadata: { mime_type: 'application/pdf' },
-      }),
-    ])
+      [
+        expect.objectContaining({
+          event: EventEnum.FileReceived,
+          telegram_user: { id: 123 },
+          metadata: { mime_type: 'application/pdf' },
+        }),
+      ],
+    )
   })
 
   it('should not record anything for unknown command', async () => {
-    const ctx: any = {
+    await expectNoEventRecorded({
       from: { id: 123 },
       message: { text: '/unknown' },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalled()
-    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+    })
   })
 
   it('should not record anything if no relevant update', async () => {
-    const ctx: any = {
+    await expectNoEventRecorded({
       from: { id: 123 },
       message: { text: 'hello' },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalled()
-    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+    })
   })
 
   it('should not treat non-command text as a command', async () => {
-    const ctx: any = {
+    await expectNoEventRecorded({
       from: { id: 123 },
       message: { text: 'xstart' },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalled()
-    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+    })
   })
 
   it('should not record anything for unknown callback query data', async () => {
-    const ctx: any = {
+    await expectNoEventRecorded({
       from: { id: 123 },
       callbackQuery: { data: 'unknown-action' },
-    }
-    await eventRecorderMiddleware(ctx, next)
-    expect(next).toHaveBeenCalled()
-    expect(eventRepository.insertMany).not.toHaveBeenCalled()
+    })
   })
 
   it('should log error if insertMany fails', async () => {

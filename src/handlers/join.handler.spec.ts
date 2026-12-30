@@ -46,6 +46,26 @@ describe(JoinHandler.name, () => {
     } as unknown as CustomContext
   })
 
+  function mockFileDownload(filePath = '/tmp/file.pdf') {
+    vi.mocked(ctx.getFile).mockResolvedValueOnce({
+      download: vi.fn().mockResolvedValue(filePath),
+    } as any)
+  }
+
+  async function createTempPdfFiles() {
+    const tempDir = await fs.mkdtemp(join(os.tmpdir(), 'pdf-studio-bot-test-join-'))
+    const paths = [
+      join(tempDir, 'file-1.pdf'),
+      join(tempDir, 'file-2.pdf'),
+    ]
+    await fs.copyFile(join(process.cwd(), 'assets/lorem-ipsum.pdf'), paths[0])
+    await fs.copyFile(join(process.cwd(), 'assets/page-3.pdf'), paths[1])
+    return {
+      paths,
+      cleanup: () => fs.rm(tempDir, { force: true, recursive: true }),
+    }
+  }
+
   it('should have correct command', () => {
     expect(handler.command).toBe(CommandEnum.Join)
   })
@@ -66,9 +86,7 @@ describe(JoinHandler.name, () => {
     describe('msg:document', () => {
       it('should add file path to session params', async () => {
         const filePath = '/tmp/file.pdf'
-        vi.mocked(ctx.getFile).mockResolvedValueOnce({
-          download: vi.fn().mockResolvedValue(filePath),
-        } as any)
+        mockFileDownload(filePath)
 
         await handler.events['msg:document'](ctx)
 
@@ -85,9 +103,7 @@ describe(JoinHandler.name, () => {
 
       it('should not be vulnerable to string format injection via file_name', async () => {
         const filePath = '/tmp/file.pdf'
-        vi.mocked(ctx.getFile).mockResolvedValueOnce({
-          download: vi.fn().mockResolvedValue(filePath),
-        } as any)
+        mockFileDownload(filePath)
 
         ctx.message!.document!.file_name = 'malicious_{current}_{max}.pdf'
         ctx.t = (key: string) => {
@@ -163,16 +179,9 @@ describe(JoinHandler.name, () => {
     })
 
     it('should merge real PDFs and send result when 2 or more files', async () => {
-      const tempDir = await fs.mkdtemp(join(os.tmpdir(), 'pdf-studio-bot-test-join-'))
-      const paths = [
-        join(tempDir, 'file-1.pdf'),
-        join(tempDir, 'file-2.pdf'),
-      ]
+      const { paths, cleanup } = await createTempPdfFiles()
 
       try {
-        await fs.copyFile(join(process.cwd(), 'assets/lorem-ipsum.pdf'), paths[0])
-        await fs.copyFile(join(process.cwd(), 'assets/page-3.pdf'), paths[1])
-
         ; (ctx.session.params as JoinParams).paths = [...paths]
 
         await (handler as any).joinPDFs(ctx)
@@ -193,7 +202,7 @@ describe(JoinHandler.name, () => {
         expect(ctx.session.params).toBeNull()
       }
       finally {
-        await fs.rm(tempDir, { force: true, recursive: true })
+        await cleanup()
       }
     })
 
@@ -209,16 +218,9 @@ describe(JoinHandler.name, () => {
     })
 
     it('should log error if removing temporary folder fails', async () => {
-      const tempDir = await fs.mkdtemp(join(os.tmpdir(), 'pdf-studio-bot-test-join-err-'))
-      const paths = [
-        join(tempDir, 'file-1.pdf'),
-        join(tempDir, 'file-2.pdf'),
-      ]
+      const { paths, cleanup } = await createTempPdfFiles()
 
       try {
-        await fs.copyFile(join(process.cwd(), 'assets/lorem-ipsum.pdf'), paths[0])
-        await fs.copyFile(join(process.cwd(), 'assets/page-3.pdf'), paths[1])
-
         ; (ctx.session.params as JoinParams).paths = [...paths]
 
         const fsPromises = await import('node:fs/promises')
@@ -232,7 +234,7 @@ describe(JoinHandler.name, () => {
         }), expect.stringContaining('Failed to remove'))
       }
       finally {
-        await fs.rm(tempDir, { recursive: true, force: true })
+        await cleanup()
       }
     })
 
