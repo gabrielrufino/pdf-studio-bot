@@ -30,6 +30,8 @@ Each feature has its own file at the root of this folder:
 - [Pro](./pro.md) — PRO subscription via Telegram Stars.
 - [Feedback](./feedback.md) — Send feedback.
 - [Version](./version.md) — Show bot version.
+- [Broadcast](./broadcast.md) — Admin broadcast to active users.
+- [Stats](./stats.md) — Admin bot statistics.
 
 ## Diagrams
 

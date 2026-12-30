@@ -10,6 +10,8 @@ import { escapeHtml } from '../../utils/format.util'
 import { splitMessage } from '../../utils/message.util'
 import { BaseHandler } from '../base.handler'
 
+const MAX_SEND_ATTEMPTS = 3
+
 export class BroadcastHandler extends BaseHandler {
   private isBroadcasting = false
 
@@ -161,9 +163,9 @@ export class BroadcastHandler extends BaseHandler {
     }
 
     await ctx.answerCallbackQuery()
-    await this.disablePreviewKeyboard(ctx)
 
     if (data === 'broadcast_cancel') {
+      await this.disablePreviewKeyboard(ctx)
       await ctx.reply(ctx.t('broadcast_cancelled'))
       await this.resetSession(ctx)
       return
@@ -171,6 +173,7 @@ export class BroadcastHandler extends BaseHandler {
 
     const hasMessages = params.messages.pt || params.messages.en || params.messages.es
     if (!hasMessages) {
+      await this.disablePreviewKeyboard(ctx)
       await ctx.reply(ctx.t('broadcast_no_messages'))
       await this.resetSession(ctx)
       return
@@ -190,10 +193,10 @@ export class BroadcastHandler extends BaseHandler {
     }
 
     this.isBroadcasting = true
+    const usersArray: Array<{ id: number, language: LanguageEnum }> = []
 
     try {
       const activeUsers = await this.userRepository.findActiveUsers()
-      const usersArray: Array<{ id: number, language: LanguageEnum }> = []
 
       for await (const user of activeUsers) {
         if (user.telegram_user?.id) {
@@ -205,11 +208,28 @@ export class BroadcastHandler extends BaseHandler {
       }
 
       await ctx.reply(ctx.t('broadcast_started'))
+      await this.disablePreviewKeyboard(ctx)
       await this.resetSession(ctx)
+    }
+    catch (error) {
+      this.isBroadcasting = false
+      throw error
+    }
 
+    void this.deliverBroadcast(ctx, params, usersArray).catch((error: unknown) => {
+      this.logger.error({ error }, 'Broadcast delivery failed')
+    })
+  }
+
+  private async deliverBroadcast(
+    ctx: CustomContext,
+    params: BroadcastParams,
+    users: Array<{ id: number, language: LanguageEnum }>,
+  ): Promise<void> {
+    try {
       const stats = { sent: 0, failed: 0, blocked: 0 }
 
-      for (const user of usersArray) {
+      for (const user of users) {
         const rawMessage = params.messages[user.language] || params.messages.en || params.messages.pt || params.messages.es
 
         if (!rawMessage) {
@@ -222,7 +242,7 @@ export class BroadcastHandler extends BaseHandler {
 
         try {
           for (const chunk of chunks) {
-            await this.bot.api.sendMessage(user.id, chunk, { parse_mode: 'HTML' })
+            await this.sendChunkWithRetry(user.id, chunk)
           }
           stats.sent++
         }
@@ -251,5 +271,39 @@ export class BroadcastHandler extends BaseHandler {
     finally {
       this.isBroadcasting = false
     }
+  }
+
+  private async sendChunkWithRetry(userId: number, chunk: string): Promise<void> {
+    for (let attempt = 1; attempt <= MAX_SEND_ATTEMPTS; attempt++) {
+      try {
+        await this.bot.api.sendMessage(userId, chunk, { parse_mode: 'HTML' })
+        return
+      }
+      catch (error: unknown) {
+        const retryAfterSeconds = this.getRetryAfterSeconds(error)
+        if (retryAfterSeconds === null || attempt === MAX_SEND_ATTEMPTS) {
+          throw error
+        }
+        await setTimeout(retryAfterSeconds * 1000)
+      }
+    }
+  }
+
+  private getRetryAfterSeconds(error: unknown): number | null {
+    if (typeof error !== 'object' || error === null) {
+      return null
+    }
+
+    const errorObj = error as { error_code?: number, parameters?: { retry_after?: number } }
+    if (errorObj.error_code !== 429) {
+      return null
+    }
+
+    const retryAfter = errorObj.parameters?.retry_after
+    if (typeof retryAfter !== 'number' || !Number.isFinite(retryAfter) || retryAfter < 0) {
+      return null
+    }
+
+    return retryAfter
   }
 }

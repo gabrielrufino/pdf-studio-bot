@@ -2,12 +2,17 @@ import type { Bot } from 'grammy'
 import type { UserRepository } from '../../repositories/user.repository'
 import type { BroadcastParams } from '../../schemas/broadcast-params.schema'
 import type { CustomContext } from '../../types/custom-context.type'
+import { setTimeout as delay } from 'node:timers/promises'
 import { InlineKeyboard } from 'grammy'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { UserEntity } from '../../entities/user.entity'
 import { CommandEnum } from '../../enums/command.enum'
 import { LanguageEnum } from '../../enums/language.enum'
 import { BroadcastHandler } from './broadcast.handler'
+
+vi.mock('node:timers/promises', () => ({
+  setTimeout: vi.fn().mockResolvedValue(undefined),
+}))
 
 describe(BroadcastHandler.name, () => {
   const userRepositoryMock = {
@@ -25,6 +30,9 @@ describe(BroadcastHandler.name, () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    sendMessageMock.mockReset()
+    sendMessageMock.mockResolvedValue(undefined)
+    vi.mocked(userRepositoryMock.findActiveUsers).mockReset()
   })
 
   function createCtx(overrides: Record<string, unknown> = {}) {
@@ -60,6 +68,13 @@ describe(BroadcastHandler.name, () => {
 
   function createHandler() {
     return new BroadcastHandler(userRepositoryMock, botMock)
+  }
+
+  async function waitForBroadcast(handler: BroadcastHandler) {
+    const internals = handler as unknown as { isBroadcasting: boolean }
+    await vi.waitFor(() => {
+      expect(internals.isBroadcasting).toBe(false)
+    }, { interval: 1 })
   }
 
   function createUser(id: number, language: LanguageEnum) {
@@ -397,8 +412,10 @@ describe(BroadcastHandler.name, () => {
         messages: { pt: 'Mensagem PT', en: 'Message EN', es: 'Mensaje ES' },
         preview_message_id: 1,
       })
+      const handler = createHandler()
 
-      await createHandler().events.callback_query(ctx)
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
       expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
@@ -407,6 +424,182 @@ describe(BroadcastHandler.name, () => {
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_started')
       expect(sendMessageMock).toHaveBeenCalledTimes(3)
       expect(ctx.reply).toHaveBeenCalledWith(expect.stringContaining('broadcast_completed'))
+    })
+
+    it('should keep the preview keyboard when recipient lookup fails', async () => {
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
+      }
+      const ctx = createCallbackCtx('broadcast_confirm', params)
+      vi.mocked(userRepositoryMock.findActiveUsers).mockRejectedValueOnce(new Error('Lookup failed'))
+      const handler = createHandler()
+
+      await expect(handler.events.callback_query(ctx)).rejects.toThrow('Lookup failed')
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalled()
+      expect(ctx.editMessageReplyMarkup).not.toHaveBeenCalled()
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.session.command).toBe(CommandEnum.Broadcast)
+      expect(ctx.session.params).toBe(params)
+      const internals = handler as unknown as { isBroadcasting: boolean }
+      expect(internals.isBroadcasting).toBe(false)
+    })
+
+    it('should allow retrying after recipient lookup fails', async () => {
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
+      }
+      const ctx = createCallbackCtx('broadcast_confirm', params)
+      vi.mocked(userRepositoryMock.findActiveUsers)
+        .mockRejectedValueOnce(new Error('Lookup failed'))
+        .mockResolvedValueOnce((async function* () {
+          yield createUser(100, LanguageEnum.Portuguese)
+        })())
+      const handler = createHandler()
+
+      await expect(handler.events.callback_query(ctx)).rejects.toThrow('Lookup failed')
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
+
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
+      expect(sendMessageMock).toHaveBeenCalledTimes(1)
+      expect(ctx.session.command).toBeNull()
+      expect(ctx.session.params).toBeNull()
+    })
+
+    it('should keep the preview keyboard when another broadcast is running', async () => {
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
+      }
+      const ctx = createCallbackCtx('broadcast_confirm', params)
+      const handler = createHandler()
+      const internals = handler as unknown as { isBroadcasting: boolean }
+      internals.isBroadcasting = true
+
+      await handler.events.callback_query(ctx)
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalled()
+      expect(ctx.editMessageReplyMarkup).not.toHaveBeenCalled()
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.session.command).toBe(CommandEnum.Broadcast)
+      expect(ctx.session.params).toBe(params)
+      expect(userRepositoryMock.findActiveUsers).not.toHaveBeenCalled()
+    })
+
+    it('should reset the session and finish the update before delivery completes', async () => {
+      let resolveSend: (() => void) | undefined
+      sendMessageMock.mockImplementationOnce(() => new Promise<void>((resolve) => {
+        resolveSend = resolve
+      }))
+      mockActiveUsers([
+        createUser(100, LanguageEnum.Portuguese),
+      ])
+      const ctx = createCallbackCtx('broadcast_confirm', {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
+      })
+      const handler = createHandler()
+
+      await handler.events.callback_query(ctx)
+
+      expect(ctx.reply).toHaveBeenCalledWith('broadcast_started')
+      expect(ctx.session.command).toBeNull()
+      expect(ctx.session.params).toBeNull()
+      expect(sendMessageMock).toHaveBeenCalledTimes(1)
+      const internals = handler as unknown as { isBroadcasting: boolean }
+      expect(internals.isBroadcasting).toBe(true)
+
+      ctx.session.command = CommandEnum.Language
+      ctx.session.language = LanguageEnum.Spanish
+      resolveSend?.()
+      await waitForBroadcast(handler)
+
+      expect(ctx.session.command).toBe(CommandEnum.Language)
+      expect(ctx.session.language).toBe(LanguageEnum.Spanish)
+    })
+
+    it('should retry only the failing chunk after retry_after on 429', async () => {
+      mockActiveUsers([
+        createUser(100, LanguageEnum.English),
+      ])
+      const longMessage = `${'a'.repeat(4000)}b`
+      sendMessageMock
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce({
+          error_code: 429,
+          parameters: { retry_after: 2 },
+        })
+        .mockResolvedValueOnce(undefined)
+      const ctx = createCallbackCtx(
+        'broadcast_confirm',
+        {
+          step: 'confirm',
+          messages: { pt: longMessage, en: null, es: null },
+          preview_message_id: 1,
+        },
+        {
+          t: (key: string) => key === 'broadcast_completed'
+            ? '{sent}|{failed}|{blocked}'
+            : key,
+        },
+      )
+      const handler = createHandler()
+
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
+
+      expect(sendMessageMock).toHaveBeenCalledTimes(3)
+      expect(sendMessageMock.mock.calls.map(call => call[1])).toEqual([
+        'a'.repeat(4000),
+        'b',
+        'b',
+      ])
+      expect(vi.mocked(delay)).toHaveBeenNthCalledWith(1, 2000)
+      expect(ctx.reply).toHaveBeenCalledWith('1|0|0')
+    })
+
+    it('should stop retrying after the attempt limit on persistent 429', async () => {
+      mockActiveUsers([
+        createUser(100, LanguageEnum.English),
+      ])
+      const rateLimitError = {
+        error_code: 429,
+        parameters: { retry_after: 1 },
+      }
+      sendMessageMock
+        .mockRejectedValueOnce(rateLimitError)
+        .mockRejectedValueOnce(rateLimitError)
+        .mockRejectedValueOnce(rateLimitError)
+      const ctx = createCallbackCtx(
+        'broadcast_confirm',
+        {
+          step: 'confirm',
+          messages: { pt: 'PT', en: 'EN', es: null },
+          preview_message_id: 1,
+        },
+        {
+          t: (key: string) => key === 'broadcast_completed'
+            ? '{sent}|{failed}|{blocked}'
+            : key,
+        },
+      )
+      const handler = createHandler()
+
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
+
+      expect(sendMessageMock).toHaveBeenCalledTimes(3)
+      expect(vi.mocked(delay).mock.calls.filter(([ms]) => ms === 1000)).toHaveLength(2)
+      expect(ctx.reply).toHaveBeenCalledWith('0|1|0')
     })
 
     it('should reject confirm callbacks from an older preview', async () => {
@@ -476,8 +669,10 @@ describe(BroadcastHandler.name, () => {
           reply: replyMock,
         },
       )
+      const handler = createHandler()
 
-      await createHandler().events.callback_query(ctx)
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
 
       const summaryCall = replyMock.mock.calls.find(
         call => typeof call[0] === 'string' && call[0].includes('Sent:'),
@@ -496,8 +691,10 @@ describe(BroadcastHandler.name, () => {
         messages: { pt: `a${'😀'.repeat(2000)}`, en: null, es: null },
         preview_message_id: 1,
       })
+      const handler = createHandler()
 
-      await createHandler().events.callback_query(ctx)
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
 
       expect(sendMessageMock.mock.calls.map(call => call[1])).toEqual([
         `a${'😀'.repeat(1999)}`,
@@ -515,8 +712,10 @@ describe(BroadcastHandler.name, () => {
         messages: { pt: null, en: 'English fallback', es: null },
         preview_message_id: 1,
       })
+      const handler = createHandler()
 
-      await createHandler().events.callback_query(ctx)
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
 
       expect(sendMessageMock).toHaveBeenCalledWith(
         100,
