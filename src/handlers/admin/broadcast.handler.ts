@@ -139,10 +139,11 @@ export class BroadcastHandler extends BaseHandler {
   }
 
   private async handleCallback(ctx: CustomContext): Promise<void> {
-    const data = ctx.callbackQuery?.data
-    if (!data) {
+    const callbackQuery = ctx.callbackQuery
+    if (!callbackQuery?.data) {
       return
     }
+    const data = callbackQuery.data
 
     if (data !== 'broadcast_confirm' && data !== 'broadcast_cancel') {
       await ctx.answerCallbackQuery()
@@ -150,7 +151,7 @@ export class BroadcastHandler extends BaseHandler {
     }
 
     const params = ctx.session.params as BroadcastParams | null
-    const callbackMessageId = ctx.callbackQuery?.message?.message_id
+    const callbackMessageId = callbackQuery.message?.message_id
     if (
       !params
       || params.step !== 'confirm'

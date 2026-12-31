@@ -27,6 +27,7 @@ describe(StatsHandler.name, () => {
   it('should have correct command and no usage limits', () => {
     const handler = new StatsHandler(userRepositoryMock, feedbackRepositoryMock)
     expect(handler.command).toBe(CommandEnum.Stats)
+    expect(handler.description).toBe('📊 Show bot statistics')
     expect(handler.hasUsageLimits).toBe(false)
   })
 
@@ -93,17 +94,56 @@ describe(StatsHandler.name, () => {
       expect(replyMock).toHaveBeenCalledTimes(1)
       const [message, options] = replyMock.mock.calls[0]
 
-      expect(message).toContain('stats_header')
-      expect(message).toContain('1000')
-      expect(message).toContain('56')
-      expect(message).toContain('89')
-      expect(message).toContain('800')
-      expect(message).toContain('200')
-      expect(message).toContain('500')
-      expect(message).toContain('300')
-      expect(message).toContain('200')
-      expect(message).toContain('42')
+      expect(message).toBe(
+        [
+          'stats_header',
+          '',
+          '👥 stats_users',
+          '  • stats_total: 1000',
+          '  • stats_processed_today: 56',
+          '  • stats_blocked: 89',
+          '',
+          '💎 stats_plans',
+          '  • Free: 800',
+          '  • Pro: 200',
+          '',
+          '🌐 stats_languages',
+          '  • 🇧🇷 pt: 500',
+          '  • 🇺🇸 en: 300',
+          '  • 🇪🇸 es: 200',
+          '',
+          '💬 stats_feedbacks: 42',
+        ].join('\n'),
+      )
       expect(options).toEqual({ parse_mode: 'HTML' })
+    })
+
+    it('should show fallback flag for unknown languages', async () => {
+      vi.mocked(userRepositoryMock.countAll).mockResolvedValueOnce(100)
+      vi.mocked(userRepositoryMock.countActiveToday).mockResolvedValueOnce(10)
+      vi.mocked(userRepositoryMock.countBlocked).mockResolvedValueOnce(5)
+      vi.mocked(userRepositoryMock.countByPlanType).mockResolvedValueOnce({
+        [PlanTypeEnum.Free]: 80,
+        [PlanTypeEnum.Pro]: 20,
+      })
+      vi.mocked(userRepositoryMock.countByLanguage).mockResolvedValueOnce({
+        [LanguageEnum.Portuguese]: 100,
+        fr: 5,
+      } as unknown as Record<LanguageEnum, number>)
+      vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(10)
+
+      const replyMock = vi.fn().mockResolvedValue(undefined)
+
+      const ctx = {
+        t: (key: string) => key,
+        reply: replyMock,
+      } as unknown as CustomContext
+
+      await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
+
+      const [message] = replyMock.mock.calls[0]
+      expect(message).toContain('  • 🇧🇷 pt: 100')
+      expect(message).toContain('  • 🌐 fr: 5')
     })
 
     it('should only show languages with count greater than zero', async () => {
@@ -131,7 +171,25 @@ describe(StatsHandler.name, () => {
       await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
 
       const [message] = replyMock.mock.calls[0]
-      expect(message).toContain('100')
+      expect(message).toBe(
+        [
+          'stats_header',
+          '',
+          '👥 stats_users',
+          '  • stats_total: 100',
+          '  • stats_processed_today: 10',
+          '  • stats_blocked: 5',
+          '',
+          '💎 stats_plans',
+          '  • Free: 80',
+          '  • Pro: 20',
+          '',
+          '🌐 stats_languages',
+          '  • 🇧🇷 pt: 100',
+          '',
+          '💬 stats_feedbacks: 10',
+        ].join('\n'),
+      )
       expect(message).not.toContain('🇺🇸')
       expect(message).not.toContain('🇪🇸')
     })

@@ -3,9 +3,11 @@ import type { CustomContext } from '../types/custom-context.type'
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs/promises'
 
+import { InputFile } from 'grammy'
 import { PDFDocument } from 'pdf-lib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logger } from '../config/logger'
+import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { CompressHandler } from './compress.handler'
 
@@ -83,6 +85,12 @@ describe(CompressHandler.name, () => {
     vi.clearAllMocks()
   })
 
+  it('should have correct command and description', () => {
+    expect(handler.command).toBe(CommandEnum.Compress)
+    expect(handler.description).toBe('🗜️ Compress a PDF file')
+    expect(handler.hasUsageLimits).toBe(true)
+  })
+
   describe(CompressHandler.prototype.onCommand.name, () => {
     it('should ask for file', async () => {
       const ctx = createMockCtx()
@@ -97,21 +105,41 @@ describe(CompressHandler.name, () => {
     describe('msg:document', () => {
       it('should successfully compress PDF and send the document', async () => {
         const ctx = createMockCtx()
+        const saveMock = vi.fn().mockResolvedValue(Buffer.from('small'))
         vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('pdf data'))
         vi.mocked(PDFDocument.load).mockResolvedValue({
           getPageCount: vi.fn().mockReturnValue(1),
+          save: saveMock,
+        } as unknown as PDFDocument)
+
+        await handler.events['msg:document']!(ctx)
+
+        expect(ctx.reply).toHaveBeenCalledWith('compress_compressing')
+        expect(saveMock).toHaveBeenCalledWith({ useObjectStreams: true })
+
+        expect(fs.writeFile).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/compress-[a-f0-9-]+\.pdf/), expect.any(Buffer))
+        expect(InputFile).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/compress-[a-f0-9-]+\.pdf/), 'compressed.pdf')
+        expect(ctx.replyWithDocument).toHaveBeenCalledWith(expect.any(Object), { caption: 'compress_success' })
+        expect(userRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
+        expect(ctx.session.command).toBeNull()
+        expect(ctx.session.params).toBeNull()
+      })
+
+      it('should reject PDFs exceeding the page limit', async () => {
+        const ctx = createMockCtx()
+        vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('pdf data'))
+        vi.mocked(PDFDocument.load).mockResolvedValue({
+          getPageCount: vi.fn().mockReturnValue(51),
           save: vi.fn().mockResolvedValue(Buffer.from('small')),
         } as unknown as PDFDocument)
 
         await handler.events['msg:document']!(ctx)
 
         expect(ctx.reply).toHaveBeenCalledWith('compress_compressing')
-
-        expect(fs.writeFile).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/compress-[a-f0-9-]+\.pdf/), expect.any(Buffer))
-        expect(ctx.replyWithDocument).toHaveBeenCalledWith(expect.any(Object), { caption: 'compress_success' })
+        expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+        expect(ctx.replyWithDocument).not.toHaveBeenCalled()
         expect(userRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
-        expect(ctx.session.command).toBeNull()
-        expect(ctx.session.params).toBeNull()
+        expect(userRepository.decrementUsage).toHaveBeenCalledWith(123)
       })
 
       it('should reply with no_reduction message when compressed file is not smaller', async () => {
@@ -128,6 +156,20 @@ describe(CompressHandler.name, () => {
         expect(ctx.reply).toHaveBeenCalledWith('compress_no_reduction')
         expect(ctx.replyWithDocument).not.toHaveBeenCalled()
         expect(userRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
+      })
+
+      it('should reply with no_reduction message when compressed file has the same size', async () => {
+        const ctx = createMockCtx()
+        vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('pdf data'))
+        vi.mocked(PDFDocument.load).mockResolvedValue({
+          getPageCount: vi.fn().mockReturnValue(1),
+          save: vi.fn().mockResolvedValue(Buffer.from('abcd1234')),
+        } as unknown as PDFDocument)
+
+        await handler.events['msg:document']!(ctx)
+
+        expect(ctx.reply).toHaveBeenCalledWith('compress_no_reduction')
+        expect(ctx.replyWithDocument).not.toHaveBeenCalled()
       })
 
       it('should reply with error when user not found', async () => {

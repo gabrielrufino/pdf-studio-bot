@@ -4,6 +4,7 @@ import { InlineKeyboard } from 'grammy'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
 import { LanguageEnum } from '../enums/language.enum'
+import { locales } from '../middlewares/i18n.middleware'
 import { LanguageHandler } from './language.handler'
 
 vi.mock('../config/database', () => ({
@@ -137,9 +138,39 @@ describe(LanguageHandler.name, () => {
       expect(ctx.session.language).toBe(LanguageEnum.Portuguese)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith(locales[LanguageEnum.Portuguese].language_changed)
       expect(ctx.editMessageText).toHaveBeenCalledTimes(1)
+      expect(ctx.editMessageText).toHaveBeenCalledWith(locales[LanguageEnum.Portuguese].language_changed)
       expect(ctx.session.command).toBeNull()
       expect(ctx.session.params).toBeNull()
+    })
+
+    it('should use fallback message when translation is missing', async () => {
+      const originalTranslation = locales[LanguageEnum.Portuguese].language_changed
+      delete locales[LanguageEnum.Portuguese].language_changed
+
+      try {
+        const ctx = {
+          callbackQuery: { data: LanguageEnum.Portuguese },
+          from: { id: 12345 },
+          user: null,
+          session: {
+            language: LanguageEnum.English,
+            command: CommandEnum.Language,
+            params: { foo: 'bar' },
+          },
+          answerCallbackQuery: vi.fn(),
+          editMessageText: vi.fn(),
+        } as unknown as CustomContext
+
+        await handler.events.callback_query(ctx)
+
+        expect(ctx.answerCallbackQuery).toHaveBeenCalledWith('Language changed!')
+        expect(ctx.editMessageText).toHaveBeenCalledWith('Language changed!')
+      }
+      finally {
+        locales[LanguageEnum.Portuguese].language_changed = originalTranslation
+      }
     })
   })
 })

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
+import { UserNotFoundError } from '../errors/user-not-found.error'
 import { ExtractHandler } from './extract.handler'
 
 describe(ExtractHandler.name, () => {
@@ -43,8 +44,10 @@ describe(ExtractHandler.name, () => {
     } as unknown as CustomContext
   })
 
-  it('should have correct command', () => {
+  it('should have correct command and description', () => {
     expect(handler.command).toBe(CommandEnum.Extract)
+    expect(handler.description).toBe('✂️ Extract pages from a PDF')
+    expect(handler.hasUsageLimits).toBe(true)
   })
 
   describe(ExtractHandler.prototype.onCommand.name, () => {
@@ -83,6 +86,42 @@ describe(ExtractHandler.name, () => {
         expect(loggerSpy).toHaveBeenCalledWith(new Error('Failed to download file'))
         expect(ctx.reply).toHaveBeenCalledWith('extract_error')
       })
+
+      it('should log and reply with error when user is missing', async () => {
+        ctx.user = null
+        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+
+        await handler.events['msg:document'](ctx)
+
+        expect(loggerSpy).toHaveBeenCalledWith(expect.any(UserNotFoundError))
+        expect(ctx.reply).toHaveBeenCalledWith('extract_error')
+        expect(ctx.getFile).not.toHaveBeenCalled()
+      })
+
+      it('should remove previous temporary file before downloading the new one', async () => {
+        ;(ctx.session.params as any).path = '/tmp/old.pdf'
+        const rmSpy = vi.spyOn(fs, 'rm')
+
+        await handler.events['msg:document'](ctx)
+
+        expect(rmSpy).toHaveBeenCalledWith('/tmp/old.pdf', { force: true, recursive: true })
+        expect((ctx.session.params as any).path).toBe('/tmp/fake.pdf')
+      })
+
+      it('should log error when removing the previous temporary file fails', async () => {
+        ;(ctx.session.params as any).path = '/tmp/old.pdf'
+        const error = new Error('Delete failed')
+        vi.spyOn(fs, 'rm').mockRejectedValueOnce(error)
+        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+
+        await handler.events['msg:document'](ctx)
+
+        expect(loggerSpy).toHaveBeenCalledWith(
+          { error, path: '/tmp/old.pdf' },
+          'Failed to remove previous temporary file.',
+        )
+        expect((ctx.session.params as any).path).toBe('/tmp/fake.pdf')
+      })
     })
 
     describe('msg:text', () => {
@@ -97,6 +136,19 @@ describe(ExtractHandler.name, () => {
         expect(ctx.reply).toHaveBeenCalledWith('extract_send_file')
       })
 
+      it('should log and reply with error when user is missing', async () => {
+        ctx.user = null
+        Object.defineProperty(ctx, 'message', {
+          value: { text: '1-3' },
+        })
+        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+
+        await handler.events['msg:text'](ctx)
+
+        expect(loggerSpy).toHaveBeenCalledWith(expect.any(UserNotFoundError))
+        expect(ctx.reply).toHaveBeenCalledWith('extract_error')
+      })
+
       it('should reject invalid format', async () => {
         Object.defineProperty(ctx, 'message', {
           value: { text: 'invalid format' },
@@ -106,6 +158,60 @@ describe(ExtractHandler.name, () => {
         expect(ctx.reply).toHaveBeenCalledWith('extract_invalid_range')
       })
 
+      it.each([
+        ['leading text', 'abc 1-3'],
+        ['trailing text', '1-3abc'],
+        ['page zero', '0-1'],
+        ['missing text', undefined],
+      ])('should reject invalid range with %s', async (_, text) => {
+        Object.defineProperty(ctx, 'message', {
+          value: { text },
+        })
+        await handler.events['msg:text'](ctx)
+
+        expect(ctx.reply).toHaveBeenCalledWith('extract_invalid_range')
+        expect(ctx.replyWithDocument).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['single page 10', '10-10', 1],
+        ['range with spaces', ' 1 - 3 ', 3],
+      ])('should accept %s', async (_, range, appendCount) => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-bot-test-extract-range-'))
+        const targetPath = path.join(tempDir, 'test.pdf')
+
+        try {
+          await fs.copyFile(`${process.cwd()}/assets/lorem-ipsum.pdf`, targetPath)
+          ; (ctx.session.params as any).path = targetPath
+          Object.defineProperty(ctx, 'message', {
+            value: { text: range },
+          })
+
+          const muhammara = await import('muhammara')
+          const mockAppend = vi.fn()
+          const mockEnd = vi.fn()
+          const spyWriter = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
+            createPDFCopyingContext: () => ({ appendPDFPageFromPDF: mockAppend }),
+            end: mockEnd,
+          } as any)
+
+          await handler.events['msg:text'](ctx)
+
+          expect(ctx.replyWithDocument).toHaveBeenCalledWith(
+            expect.objectContaining({ filename: `extracted-${range.trim().replace(/\s/g, '')}.pdf` }),
+            { caption: 'extract_success' },
+          )
+          expect(mockAppend).toHaveBeenCalledTimes(appendCount)
+          expect(mockEnd).toHaveBeenCalled()
+          expect(ctx.reply).not.toHaveBeenCalledWith('extract_invalid_range')
+
+          spyWriter.mockRestore()
+        }
+        finally {
+          await fs.rm(tempDir, { recursive: true, force: true })
+        }
+      })
+
       it('should reject reverse range', async () => {
         Object.defineProperty(ctx, 'message', {
           value: { text: '5-1' },
@@ -113,6 +219,48 @@ describe(ExtractHandler.name, () => {
         await handler.events['msg:text'](ctx)
 
         expect(ctx.reply).toHaveBeenCalledWith('extract_invalid_range')
+      })
+
+      it('should reject ranges beyond the available pages', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-bot-test-extract-limit-'))
+        const targetPath = path.join(tempDir, 'test.pdf')
+
+        try {
+          await fs.copyFile(`${process.cwd()}/assets/lorem-ipsum.pdf`, targetPath)
+          ; (ctx.session.params as any).path = targetPath
+          Object.defineProperty(ctx, 'message', {
+            value: { text: '1-11' },
+          })
+
+          await handler.events['msg:text'](ctx)
+
+          expect(ctx.reply).toHaveBeenCalledWith('extract_invalid_range')
+          expect(ctx.replyWithDocument).not.toHaveBeenCalled()
+          expect(ctx.reply).not.toHaveBeenCalledWith('extract_extracting')
+        }
+        finally {
+          await fs.rm(tempDir, { recursive: true, force: true })
+        }
+      })
+
+      it('should enforce the page count limit', async () => {
+        Object.defineProperty(ctx, 'message', {
+          value: { text: '1-1' },
+        })
+        const muhammara = await import('muhammara')
+        const readerSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
+          getPagesCount: () => 51,
+        } as any)
+
+        try {
+          await handler.events['msg:text'](ctx)
+
+          expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+          expect(ctx.replyWithDocument).not.toHaveBeenCalled()
+        }
+        finally {
+          readerSpy.mockRestore()
+        }
       })
 
       it('should extract pages and send the file', async () => {
@@ -128,9 +276,12 @@ describe(ExtractHandler.name, () => {
 
           const muhammara = await import('muhammara')
           const mockAppend = vi.fn()
+          const mockEnd = vi.fn()
+          const rmSpy = vi.spyOn(fs, 'rm')
+          const resetSpy = vi.spyOn(handler as any, 'resetSession').mockResolvedValue(undefined)
           const spyWriter = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
             createPDFCopyingContext: () => ({ appendPDFPageFromPDF: mockAppend }),
-            end: vi.fn(),
+            end: mockEnd,
           } as any)
 
           await handler.events['msg:text'](ctx)
@@ -140,12 +291,17 @@ describe(ExtractHandler.name, () => {
           expect(mockAppend).toHaveBeenNthCalledWith(1, 0)
           expect(mockAppend).toHaveBeenNthCalledWith(2, 1)
           expect(mockAppend).toHaveBeenNthCalledWith(3, 2)
+          expect(mockEnd).toHaveBeenCalledTimes(1)
           expect(ctx.replyWithDocument).toHaveBeenCalledWith(
             expect.objectContaining({ filename: 'extracted-1-3.pdf' }),
             { caption: 'extract_success' },
           )
           expect(mockUserRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
-
+          expect(rmSpy).toHaveBeenCalledWith(targetPath, { force: true, recursive: true })
+          expect(rmSpy).toHaveBeenCalledWith(expect.stringMatching(/extract-[a-f0-9-]+\.pdf/), { force: true, recursive: true })
+          expect(resetSpy).toHaveBeenCalled()
+          rmSpy.mockRestore()
+          resetSpy.mockRestore()
           spyWriter.mockRestore()
         }
         finally {

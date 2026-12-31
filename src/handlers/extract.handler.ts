@@ -80,13 +80,8 @@ export class ExtractHandler extends BaseHandler {
         }
 
         const sourcePath = inputPath
-        if (!sourcePath) {
-          await ctx.reply(ctx.t('extract_send_file'))
-          return
-        }
 
-        const rangeText = ctx.message?.text?.trim() || ''
-        const match = rangeText.match(/^(\d+)\s*-\s*(\d+)$/)
+        const match = ctx.message?.text?.trim().match(/^(\d+)\s*-\s*(\d+)$/)
         if (!match) {
           await ctx.reply(ctx.t('extract_invalid_range'))
           return
@@ -104,7 +99,7 @@ export class ExtractHandler extends BaseHandler {
         const totalPages = pdfReader.getPagesCount()
         await this.checkLimits(ctx, { pagesCount: totalPages })
 
-        if (startPage > totalPages || endPage > totalPages) {
+        if (endPage > totalPages) {
           await ctx.reply(ctx.t('extract_invalid_range'))
           return
         }

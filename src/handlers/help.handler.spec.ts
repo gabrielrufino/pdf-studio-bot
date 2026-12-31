@@ -36,6 +36,8 @@ describe(HelpHandler.name, () => {
 
   it('should have correct command', () => {
     expect(handler.command).toBe(CommandEnum.Help)
+    expect(handler.description).toBe('❓ Show the list of available commands')
+    expect(handler.hasUsageLimits).toBe(false)
   })
 
   describe(HelpHandler.prototype.onCommand.name, () => {

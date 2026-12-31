@@ -12,6 +12,8 @@ describe(FeedbackHandler.name, () => {
   it('should have correct command and events', () => {
     const handler = new FeedbackHandler(feedbackRepositoryMock)
     expect(handler.command).toBe(CommandEnum.Feedback)
+    expect(handler.description).toBe('💬 Send us your feedback')
+    expect(handler.hasUsageLimits).toBe(false)
     expect(handler.events).toHaveProperty('msg:text')
   })
 

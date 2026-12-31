@@ -53,4 +53,4 @@ stateDiagram-v2
 - `countActiveToday` counts users whose `last_usage_date` matches today (processed PDFs today).
 - `countBlocked` counts users with `is_bot_blocked = true`.
 - Plan and language counts default missing values to Free and English, matching repository aggregation behavior.
-- Language labels use emoji flags from `LANGUAGE_FLAGS`, falling back to a globe icon for unknown languages.
+- Language labels use emoji flags from a local language-flag map, falling back to a globe icon for unknown languages.

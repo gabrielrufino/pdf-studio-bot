@@ -7,6 +7,8 @@ import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { InvalidFileError } from '../errors/invalid-file.error'
 import { LimitExceededError } from '../errors/limit-exceeded.error'
+import { SessionValidationError } from '../errors/session-validation.error'
+import { UserNotFoundError } from '../errors/user-not-found.error'
 import { BaseHandler } from './base.handler'
 
 describe(BaseHandler.name, () => {
@@ -51,6 +53,16 @@ describe(BaseHandler.name, () => {
       action: (markDelivered: () => void) => Promise<void>,
     ) {
       return super.runWithUsage(ctx, userRepository, action)
+    }
+
+    public async processDocument(
+      ctx: CustomContext,
+      userRepository: UserRepository,
+      processing: (inputPath: string) => Promise<void>,
+      errorKey: string,
+      paths: { inputPath?: string, outputPath?: string },
+    ) {
+      return super.processDocument(ctx, userRepository, processing, errorKey, paths)
     }
   }
 
@@ -227,15 +239,19 @@ describe(BaseHandler.name, () => {
       expect(result).toEqual({ foo: 'bar' })
     })
 
-    it('should throw SessionValidationError if validation fails', () => {
+    it('should throw SessionValidationError and log if validation fails', () => {
       const handler = new TestHandler()
+      const error = new Error('Validation failed')
       const schema = {
         safeParse: vi.fn().mockReturnValue({
           success: false,
-          error: new Error('Validation failed'),
+          error,
         }),
       } as any
-      expect(() => (handler as any).validateParams(schema, { foo: 'bar' })).toThrow()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+
+      expect(() => (handler as any).validateParams(schema, { foo: 'bar' })).toThrow(SessionValidationError)
+      expect(loggerSpy).toHaveBeenCalledWith({ error }, 'Session validation failed.')
     })
   })
 
@@ -480,6 +496,174 @@ describe(BaseHandler.name, () => {
     })
   })
 
+  describe(TestHandler.prototype.processDocument, () => {
+    function createDocumentCtx(overrides: Record<string, unknown> = {}) {
+      return {
+        t: (key: string) => key,
+        from: { id: 123 },
+        user: { plan_type: PlanTypeEnum.Free },
+        message: {
+          document: { mime_type: 'application/pdf', file_size: 100 },
+        },
+        reply: vi.fn().mockResolvedValue(undefined),
+        getFile: vi.fn().mockResolvedValue({
+          download: vi.fn().mockResolvedValue('/tmp/input.pdf'),
+        }),
+        session: { command: null, params: null },
+        ...overrides,
+      } as unknown as CustomContext
+    }
+
+    function createUsageRepository() {
+      return {
+        incrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
+        decrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
+      } as unknown as UserRepository
+    }
+
+    it('should process the document and reset the session with its paths', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx()
+      const repository = createUsageRepository()
+      const paths: { inputPath?: string, outputPath?: string } = {}
+      const processing = vi.fn(async () => {
+        paths.outputPath = '/tmp/output.pdf'
+      })
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'test_error', paths)
+
+      expect(processing).toHaveBeenCalledWith('/tmp/input.pdf')
+      expect(repository.incrementUsage).toHaveBeenCalledWith(123, DAILY_LIMITS[PlanTypeEnum.Free])
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.session.params).toEqual({
+        paths: ['/tmp/input.pdf', '/tmp/output.pdf'],
+      })
+    })
+
+    it('should reset the session with only existing paths', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx()
+      const repository = createUsageRepository()
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, vi.fn(), 'test_error', {})
+
+      expect(ctx.session.params).toEqual({
+        paths: ['/tmp/input.pdf'],
+      })
+    })
+
+    it('should pass a zero file size when document size is missing', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({
+        message: {
+          document: { mime_type: 'application/pdf' },
+        },
+      })
+      const repository = createUsageRepository()
+      const checkLimitsSpy = vi.spyOn((handler as any), 'checkLimits').mockResolvedValue(undefined)
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, vi.fn(), 'test_error', {})
+
+      expect(checkLimitsSpy).toHaveBeenCalledWith(ctx, { fileSize: 0 })
+    })
+
+    it('should return silently on InvalidFileError', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({
+        message: {
+          document: { mime_type: 'image/png' },
+        },
+      })
+      const repository = createUsageRepository()
+      const processing = vi.fn()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'test_error', {})
+
+      expect(ctx.reply).toHaveBeenCalledWith('invalid_pdf')
+      expect(processing).not.toHaveBeenCalled()
+      expect(repository.incrementUsage).not.toHaveBeenCalled()
+      expect(loggerSpy).not.toHaveBeenCalled()
+      expect(resetSpy).toHaveBeenCalled()
+    })
+
+    it('should return silently on LimitExceededError', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({
+        message: {
+          document: { mime_type: 'application/pdf', file_size: MAX_FILE_SIZE + 1 },
+        },
+      })
+      const repository = createUsageRepository()
+      const processing = vi.fn()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'test_error', {})
+
+      expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+      expect(processing).not.toHaveBeenCalled()
+      expect(repository.incrementUsage).not.toHaveBeenCalled()
+      expect(loggerSpy).not.toHaveBeenCalled()
+      expect(resetSpy).toHaveBeenCalled()
+    })
+
+    it('should log and reply when user is missing', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({ user: null })
+      const repository = createUsageRepository()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, vi.fn(), 'custom_error', {})
+
+      expect(loggerSpy).toHaveBeenCalledWith(expect.any(UserNotFoundError))
+      expect(ctx.reply).toHaveBeenCalledWith('custom_error')
+      expect(resetSpy).toHaveBeenCalled()
+    })
+
+    it('should decrement usage and log when file download fails', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({
+        getFile: vi.fn().mockResolvedValue({
+          download: vi.fn().mockResolvedValue(undefined),
+        }),
+      })
+      const repository = createUsageRepository()
+      const processing = vi.fn()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'custom_error', {})
+
+      expect(loggerSpy).toHaveBeenCalledWith(new Error('Failed to download file'))
+      expect(ctx.reply).toHaveBeenCalledWith('custom_error')
+      expect(processing).not.toHaveBeenCalled()
+      expect(repository.decrementUsage).toHaveBeenCalledWith(123)
+      expect(resetSpy).toHaveBeenCalled()
+    })
+
+    it('should decrement usage and log when processing fails', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx()
+      const repository = createUsageRepository()
+      const error = new Error('Processing failed')
+      const processing = vi.fn().mockRejectedValue(error)
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'custom_error', {})
+
+      expect(loggerSpy).toHaveBeenCalledWith(error)
+      expect(ctx.reply).toHaveBeenCalledWith('custom_error')
+      expect(repository.decrementUsage).toHaveBeenCalledWith(123)
+    })
+  })
+
   describe(TestHandler.prototype.runWithUsage, () => {
     it('should not call action if incrementUsage returns false', async () => {
       const handler = new TestHandler()
@@ -511,6 +695,23 @@ describe(BaseHandler.name, () => {
 
       await handler.runWithUsage(ctx, mockUserRepository, action)
       expect(action).toHaveBeenCalled()
+    })
+
+    it('should not decrement usage if incrementUsage throws', async () => {
+      const handler = new TestHandler()
+      const ctx = {
+        from: { id: 123 },
+        user: { plan_type: PlanTypeEnum.Free },
+      } as unknown as CustomContext
+      const mockUserRepository = {
+        incrementUsage: vi.fn().mockRejectedValue(new Error('Increment failed')),
+        decrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
+      } as unknown as UserRepository
+      const action = vi.fn().mockResolvedValue(undefined)
+
+      await expect(handler.runWithUsage(ctx, mockUserRepository, action)).rejects.toThrow('Increment failed')
+      expect(action).not.toHaveBeenCalled()
+      expect(mockUserRepository.decrementUsage).not.toHaveBeenCalled()
     })
 
     it('should call decrementUsage if action throws error', async () => {

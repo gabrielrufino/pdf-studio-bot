@@ -3,11 +3,17 @@ import type { CustomContext } from '../types/custom-context.type'
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs/promises'
 
+import { InputFile } from 'grammy'
 import { PDFParse } from 'pdf-parse'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logger } from '../config/logger'
+import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { ExtractTextHandler } from './extract-text.handler'
+
+const { mockPDFParse } = vi.hoisted(() => ({
+  mockPDFParse: vi.fn(),
+}))
 
 vi.mock('node:fs/promises', () => ({
   default: {
@@ -25,6 +31,10 @@ vi.mock('node:os', () => ({
 
 vi.mock('pdf-parse', () => ({
   PDFParse: class {
+    constructor(options: unknown) {
+      mockPDFParse(options)
+    }
+
     getText() {
       return Promise.resolve({ text: 'extracted text' })
     }
@@ -81,6 +91,12 @@ describe(ExtractTextHandler.name, () => {
     vi.clearAllMocks()
   })
 
+  it('should have correct command and description', () => {
+    expect(handler.command).toBe(CommandEnum.ExtractText)
+    expect(handler.description).toBe('📝 Extract text from a PDF')
+    expect(handler.hasUsageLimits).toBe(true)
+  })
+
   describe(ExtractTextHandler.prototype.onCommand.name, () => {
     it('should ask for file', async () => {
       await handler.onCommand(ctx)
@@ -101,8 +117,10 @@ describe(ExtractTextHandler.name, () => {
         await handler.events['msg:document']!(ctx)
 
         expect(ctx.reply).toHaveBeenCalledWith('extracttext_extracting')
+        expect(mockPDFParse).toHaveBeenCalledWith({ url: '/tmp/input.pdf' })
 
         expect(fs.writeFile).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/extract-text-[a-f0-9-]+\.txt/), 'extracted text')
+        expect(InputFile).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/extract-text-[a-f0-9-]+\.txt/), 'extracted-text.txt')
         expect(ctx.replyWithDocument).toHaveBeenCalledWith(expect.any(Object), { caption: 'extracttext_success' })
         expect(userRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
         expect(fs.rm).toHaveBeenCalledWith('/tmp/input.pdf', { force: true, recursive: true })
@@ -144,7 +162,7 @@ describe(ExtractTextHandler.name, () => {
 
         await handler.events['msg:document']!(ctx)
 
-        expect(logger.error).toHaveBeenCalled()
+        expect(logger.error).toHaveBeenCalledWith(new Error('Failed to download file'))
         expect(ctx.reply).toHaveBeenCalledWith('extracttext_error')
       })
 
@@ -156,7 +174,7 @@ describe(ExtractTextHandler.name, () => {
         try {
           await handler.events['msg:document']!(ctx)
 
-          expect(logger.error).toHaveBeenCalled()
+          expect(logger.error).toHaveBeenCalledWith(new TypeError('Failed to parse text from PDF'))
           expect(ctx.reply).toHaveBeenCalledWith('extracttext_error')
           expect(fs.rm).toHaveBeenCalledWith('/tmp/input.pdf', { force: true, recursive: true })
         }

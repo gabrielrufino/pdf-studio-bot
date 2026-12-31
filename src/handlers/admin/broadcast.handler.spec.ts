@@ -423,6 +423,10 @@ describe(BroadcastHandler.name, () => {
       })
       expect(ctx.reply).toHaveBeenCalledWith('broadcast_started')
       expect(sendMessageMock).toHaveBeenCalledTimes(3)
+      expect(sendMessageMock).toHaveBeenCalledWith(100, 'Mensagem PT', { parse_mode: 'HTML' })
+      expect(sendMessageMock).toHaveBeenCalledWith(200, 'Message EN', { parse_mode: 'HTML' })
+      expect(sendMessageMock).toHaveBeenCalledWith(300, 'Mensaje ES', { parse_mode: 'HTML' })
+      expect(vi.mocked(delay).mock.calls.filter(([ms]) => ms === 50)).toHaveLength(3)
       expect(ctx.reply).toHaveBeenCalledWith(expect.stringContaining('broadcast_completed'))
     })
 
@@ -730,6 +734,224 @@ describe(BroadcastHandler.name, () => {
       await createHandler().events.callback_query(ctx)
 
       expect(ctx.answerCallbackQuery).toHaveBeenCalled()
+      expect(ctx.editMessageReplyMarkup).not.toHaveBeenCalled()
+      expect(ctx.reply).not.toHaveBeenCalled()
+    })
+
+    it('should reject callbacks without a message id', async () => {
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
+      }
+      const ctx = createCtx({
+        callbackQuery: { data: 'broadcast_confirm' },
+        session: broadcastSession(params),
+        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
+        editMessageReplyMarkup: vi.fn().mockResolvedValue(undefined),
+      })
+
+      await createHandler().events.callback_query(ctx)
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
+      expect(ctx.reply).not.toHaveBeenCalled()
+    })
+
+    it('should reject callbacks whose preview id is missing', async () => {
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+      }
+      const ctx = createCtx({
+        callbackQuery: { data: 'broadcast_cancel' },
+        session: broadcastSession(params),
+        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
+        editMessageReplyMarkup: vi.fn().mockResolvedValue(undefined),
+      })
+
+      await createHandler().events.callback_query(ctx)
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.session.command).toBe(CommandEnum.Broadcast)
+      expect(ctx.session.params).toBe(params)
+    })
+
+    it('should reject callbacks when session is not in confirm step even if preview matches', async () => {
+      const params: BroadcastParams = {
+        step: 'prompt_pt',
+        messages: { pt: null, en: null, es: null },
+        preview_message_id: 1,
+      }
+      const ctx = createCallbackCtx('broadcast_cancel', params)
+
+      await createHandler().events.callback_query(ctx)
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledTimes(1)
+      expect(ctx.editMessageReplyMarkup).toHaveBeenCalledWith({
+        reply_markup: { inline_keyboard: [] },
+      })
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.session.command).toBe(CommandEnum.Broadcast)
+      expect(ctx.session.params).toBe(params)
+    })
+
+    it('should log error when disabling the preview keyboard fails', async () => {
+      const error = new Error('Edit failed')
+      const ctx = createCallbackCtx('broadcast_cancel', {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
+      }, {
+        editMessageReplyMarkup: vi.fn().mockRejectedValue(error),
+      })
+      const handler = createHandler()
+      const loggerSpy = vi.spyOn((handler as unknown as { logger: { error: typeof vi.fn } }).logger, 'error')
+
+      await handler.events.callback_query(ctx)
+
+      expect(loggerSpy).toHaveBeenCalledWith(
+        { error },
+        'Failed to remove broadcast preview keyboard',
+      )
+      expect(ctx.reply).toHaveBeenCalledWith('broadcast_cancelled')
+    })
+
+    it('should log delivery failures from the background task', async () => {
+      const error = new Error('Summary failed')
+      mockActiveUsers([])
+      const ctx = createCallbackCtx('broadcast_confirm', {
+        step: 'confirm',
+        messages: { pt: 'PT', en: null, es: null },
+        preview_message_id: 1,
+      }, {
+        reply: vi.fn()
+          .mockResolvedValueOnce({ message_id: 1 })
+          .mockRejectedValueOnce(error),
+      })
+      const handler = createHandler()
+      const loggerSpy = vi.spyOn((handler as unknown as { logger: { error: typeof vi.fn } }).logger, 'error')
+
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
+
+      await vi.waitFor(() => {
+        expect(loggerSpy).toHaveBeenCalledWith(
+          { error },
+          'Broadcast delivery failed',
+        )
+      }, { interval: 1 })
+    })
+
+    it('should count users without any message as failed', async () => {
+      mockActiveUsers([
+        createUser(100, LanguageEnum.Portuguese),
+      ])
+      const params: BroadcastParams = {
+        step: 'confirm',
+        messages: { pt: null, en: null, es: null },
+        preview_message_id: 1,
+      }
+      const reply = vi.fn().mockResolvedValue({ message_id: 1 })
+      const ctx = createCallbackCtx('broadcast_confirm', params, {
+        reply,
+        t: (key: string) => key === 'broadcast_completed'
+          ? '{sent}|{failed}|{blocked}'
+          : key,
+      })
+      const handler = createHandler()
+      const startBroadcast = (handler as unknown as {
+        startBroadcast: (ctx: CustomContext) => Promise<void>
+      }).startBroadcast.bind(handler)
+
+      await startBroadcast(ctx)
+      await waitForBroadcast(handler)
+
+      expect(sendMessageMock).not.toHaveBeenCalled()
+      expect(reply).toHaveBeenCalledWith('0|1|0')
+    })
+
+    it('should classify blocked and failed delivery errors', async () => {
+      mockActiveUsers([
+        createUser(100, LanguageEnum.Portuguese),
+        createUser(200, LanguageEnum.English),
+        createUser(300, LanguageEnum.Spanish),
+      ])
+      const forbiddenError = { error_code: 403 }
+      const blockedError = { message: 'bot was blocked by the user' }
+      const genericError = { message: 'Some other error' }
+      sendMessageMock
+        .mockRejectedValueOnce(forbiddenError)
+        .mockRejectedValueOnce(blockedError)
+        .mockRejectedValueOnce(genericError)
+      const ctx = createCallbackCtx('broadcast_confirm', {
+        step: 'confirm',
+        messages: { pt: 'PT', en: 'EN', es: 'ES' },
+        preview_message_id: 1,
+      }, {
+        t: (key: string) => key === 'broadcast_completed'
+          ? '{sent}|{failed}|{blocked}'
+          : key,
+      })
+      const handler = createHandler()
+      const loggerSpy = vi.spyOn((handler as unknown as { logger: { error: typeof vi.fn } }).logger, 'error')
+
+      await handler.events.callback_query(ctx)
+      await waitForBroadcast(handler)
+
+      expect(ctx.reply).toHaveBeenCalledWith('0|1|2')
+      expect(loggerSpy).toHaveBeenCalledWith(
+        { error: genericError, userId: 300 },
+        'Failed to send broadcast message',
+      )
+    })
+
+    it('should ignore invalid errors when extracting retry delay', async () => {
+      const handler = createHandler()
+      const getRetryAfterSeconds = (handler as unknown as {
+        getRetryAfterSeconds: (error: unknown) => number | null
+      }).getRetryAfterSeconds.bind(handler)
+
+      expect(getRetryAfterSeconds(undefined)).toBeNull()
+      expect(getRetryAfterSeconds(null)).toBeNull()
+      expect(getRetryAfterSeconds('error')).toBeNull()
+      expect(getRetryAfterSeconds({
+        error_code: 403,
+        parameters: { retry_after: 2 },
+      })).toBeNull()
+      expect(getRetryAfterSeconds({
+        error_code: 429,
+        parameters: { retry_after: -1 },
+      })).toBeNull()
+      expect(getRetryAfterSeconds({
+        error_code: 429,
+        parameters: { retry_after: 0 },
+      })).toBe(0)
+    })
+
+    it('should not start broadcast when session is not ready', async () => {
+      const params: BroadcastParams = {
+        step: 'prompt_pt',
+        messages: { pt: null, en: null, es: null },
+        preview_message_id: 1,
+      }
+      const ctx = createCtx({
+        session: broadcastSession(params),
+      })
+      const handler = createHandler()
+      const startBroadcast = (handler as unknown as {
+        startBroadcast: (ctx: CustomContext) => Promise<void>
+      }).startBroadcast.bind(handler)
+
+      await startBroadcast(ctx)
+
+      expect(userRepositoryMock.findActiveUsers).not.toHaveBeenCalled()
       expect(ctx.reply).not.toHaveBeenCalled()
     })
 

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
+import { UserNotFoundError } from '../errors/user-not-found.error'
 import { SplitHandler } from './split.handler'
 
 vi.mock('node:timers/promises', () => ({
@@ -46,8 +47,10 @@ describe(SplitHandler.name, () => {
     } as unknown as CustomContext
   })
 
-  it('should have correct command', () => {
+  it('should have correct command and description', () => {
     expect(handler.command).toBe(CommandEnum.Split)
+    expect(handler.description).toBe('✂️ Split a PDF into individual pages')
+    expect(handler.hasUsageLimits).toBe(true)
   })
 
   describe(SplitHandler.prototype.onCommand.name, () => {
@@ -101,6 +104,114 @@ describe(SplitHandler.name, () => {
 
         expect(loggerSpy).toHaveBeenCalled()
         expect(ctx.reply).toHaveBeenCalledWith('split_error')
+      })
+
+      it('should log and reply with error when user is missing', async () => {
+        ctx.user = null
+        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+        const mkdtempSpy = vi.spyOn(fs, 'mkdtemp')
+
+        await handler.events['msg:document'](ctx)
+
+        expect(loggerSpy).toHaveBeenCalledWith(expect.any(UserNotFoundError))
+        expect(ctx.reply).toHaveBeenCalledWith('split_error')
+        expect(mkdtempSpy).not.toHaveBeenCalled()
+      })
+
+      it('should split pages in order, send them with captions and clean up paths', async () => {
+        vi.spyOn(fs, 'mkdtemp').mockResolvedValue('/tmp/split-output')
+        vi.spyOn(fs, 'chmod').mockResolvedValue(undefined)
+        const rmSpy = vi.spyOn(fs, 'rm').mockResolvedValue(undefined)
+
+        const muhammara = await import('muhammara')
+        const appendMock = vi.fn()
+        const endMock = vi.fn()
+        const createWriterSpy = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
+          createPDFCopyingContext: () => ({ appendPDFPageFromPDF: appendMock }),
+          end: endMock,
+        } as any)
+        const createReaderSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
+          getPagesCount: () => 2,
+        } as any)
+
+        await handler.events['msg:document'](ctx)
+
+        expect(createWriterSpy).toHaveBeenCalledWith('/tmp/split-output/page-001.pdf')
+        expect(createWriterSpy).toHaveBeenCalledWith('/tmp/split-output/page-002.pdf')
+        expect(appendMock).toHaveBeenCalledTimes(2)
+        expect(appendMock).toHaveBeenNthCalledWith(1, 0)
+        expect(appendMock).toHaveBeenNthCalledWith(2, 1)
+        expect(endMock).toHaveBeenCalledTimes(2)
+        expect(ctx.replyWithDocument).toHaveBeenCalledTimes(2)
+        expect(ctx.replyWithDocument).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({ filename: 'page-1.pdf' }),
+          { caption: '📄 Page 1 of 2' },
+        )
+        expect(ctx.replyWithDocument).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({ filename: 'page-2.pdf' }),
+          { caption: '📄 Page 2 of 2' },
+        )
+        const delay = await import('node:timers/promises')
+        expect(vi.mocked(delay.setTimeout)).toHaveBeenCalledTimes(1)
+        expect(vi.mocked(delay.setTimeout)).toHaveBeenCalledWith(1000)
+        expect(rmSpy).toHaveBeenCalledWith('/tmp/split-output', { force: true, recursive: true })
+        expect(rmSpy).toHaveBeenCalledWith('/tmp/fake.pdf', { force: true, recursive: true })
+
+        createWriterSpy.mockRestore()
+        createReaderSpy.mockRestore()
+      })
+
+      it('should not delay when there is only one page', async () => {
+        vi.spyOn(fs, 'mkdtemp').mockResolvedValue('/tmp/split-output')
+        vi.spyOn(fs, 'chmod').mockResolvedValue(undefined)
+        vi.spyOn(fs, 'rm').mockResolvedValue(undefined)
+        const muhammara = await import('muhammara')
+        const createWriterSpy = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
+          createPDFCopyingContext: () => ({
+            appendPDFPageFromPDF: vi.fn(),
+          }),
+          end: vi.fn(),
+        } as any)
+        const createReaderSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
+          getPagesCount: () => 1,
+        } as any)
+        const delay = await import('node:timers/promises')
+
+        await handler.events['msg:document'](ctx)
+
+        expect(ctx.replyWithDocument).toHaveBeenCalledTimes(1)
+        expect(vi.mocked(delay.setTimeout)).not.toHaveBeenCalled()
+        createWriterSpy.mockRestore()
+        createReaderSpy.mockRestore()
+      })
+
+      it('should not decrement usage when a failure happens after a page was delivered', async () => {
+        vi.spyOn(fs, 'mkdtemp').mockResolvedValue('/tmp/split-output')
+        vi.spyOn(fs, 'chmod').mockResolvedValue(undefined)
+        vi.spyOn(fs, 'rm').mockResolvedValue(undefined)
+        const muhammara = await import('muhammara')
+        const createWriterSpy = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
+          createPDFCopyingContext: () => ({
+            appendPDFPageFromPDF: vi.fn(),
+          }),
+          end: vi.fn(),
+        } as any)
+        const createReaderSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
+          getPagesCount: () => 2,
+        } as any)
+        const sendError = new Error('Send failed')
+        vi.mocked(ctx.replyWithDocument)
+          .mockResolvedValueOnce({} as never)
+          .mockRejectedValueOnce(sendError)
+
+        await handler.events['msg:document'](ctx)
+
+        expect(ctx.reply).toHaveBeenCalledWith('split_error')
+        expect(mockUserRepository.decrementUsage).not.toHaveBeenCalled()
+        createWriterSpy.mockRestore()
+        createReaderSpy.mockRestore()
       })
 
       it('should log error if fs.rm fails to remove temporary folder', async () => {

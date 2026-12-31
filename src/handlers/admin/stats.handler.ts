@@ -6,12 +6,6 @@ import { LanguageEnum } from '../../enums/language.enum'
 import { PlanTypeEnum } from '../../enums/plan-type.enum'
 import { BaseHandler } from '../base.handler'
 
-const LANGUAGE_FLAGS: Record<LanguageEnum, string> = {
-  [LanguageEnum.English]: '🇺🇸',
-  [LanguageEnum.Portuguese]: '🇧🇷',
-  [LanguageEnum.Spanish]: '🇪🇸',
-}
-
 export class StatsHandler extends BaseHandler {
   constructor(
     private readonly userRepository: UserRepository,
@@ -42,6 +36,12 @@ export class StatsHandler extends BaseHandler {
       this.feedbackRepository.count(),
     ])
 
+    const languageFlags: Record<LanguageEnum, string> = {
+      [LanguageEnum.English]: '🇺🇸',
+      [LanguageEnum.Portuguese]: '🇧🇷',
+      [LanguageEnum.Spanish]: '🇪🇸',
+    }
+
     const lines: string[] = [
       ctx.t('stats_header'),
       '',
@@ -59,7 +59,7 @@ export class StatsHandler extends BaseHandler {
 
     for (const [lang, count] of Object.entries(byLanguage)) {
       if (count > 0) {
-        const flag = LANGUAGE_FLAGS[lang as LanguageEnum] || '🌐'
+        const flag = languageFlags[lang as LanguageEnum] || '🌐'
         lines.push(`  • ${flag} ${lang}: ${count}`)
       }
     }
