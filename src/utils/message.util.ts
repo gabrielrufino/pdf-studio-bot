@@ -3,15 +3,13 @@ const HTML_ENTITY_PATTERN = /&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/y
 function tokenizeLine(line: string, maxLength: number): string[] {
   const tokens: string[] = []
 
-  for (let index = 0; index < line.length;) {
-    if (line[index] === '&') {
-      HTML_ENTITY_PATTERN.lastIndex = index
-      const entity = HTML_ENTITY_PATTERN.exec(line)?.[0]
-      if (entity && entity.length <= maxLength) {
-        tokens.push(entity)
-        index += entity.length
-        continue
-      }
+  for (let index = 0; index !== line.length;) {
+    HTML_ENTITY_PATTERN.lastIndex = index
+    const entity = HTML_ENTITY_PATTERN.exec(line)?.[0]
+    if (entity && entity.length <= maxLength) {
+      tokens.push(entity)
+      index += entity.length
+      continue
     }
 
     const codePoint = line.codePointAt(index)
@@ -32,7 +30,7 @@ function tokenizeLine(line: string, maxLength: number): string[] {
   return tokens
 }
 
-function splitLongLine(line: string, maxLength: number): string[] {
+function splitLongLine(line: string, maxLength: number): { parts: string[], last: string } {
   const parts: string[] = []
   let current = ''
 
@@ -44,8 +42,7 @@ function splitLongLine(line: string, maxLength: number): string[] {
     current += token
   }
 
-  parts.push(current)
-  return parts
+  return { parts, last: current }
 }
 
 function appendToChunk(chunk: string, line: string): string {
@@ -63,14 +60,14 @@ export function splitMessage(text: string, maxLength = 4000): string[] {
   let currentChunk = ''
 
   for (const line of text.split(/\r?\n/)) {
+    // Stryker disable next-line EqualityOperator: lines exactly at maxLength behave the same in both branches
     if (line.length > maxLength) {
       if (currentChunk) {
         chunks.push(currentChunk)
       }
-      const parts = splitLongLine(line, maxLength)
-      const last = parts.pop()
+      const { parts, last } = splitLongLine(line, maxLength)
       chunks.push(...parts)
-      currentChunk = last ?? ''
+      currentChunk = last
       continue
     }
 

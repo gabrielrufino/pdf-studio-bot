@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatString } from './format.util'
+import { escapeHtml, formatString } from './format.util'
 
 describe(formatString.name, () => {
   it('should replace a single placeholder', () => {
@@ -34,5 +34,19 @@ describe(formatString.name, () => {
     const result = formatString('prefix_{empty}_suffix', { empty: '' })
 
     expect(result).toBe('prefix__suffix')
+  })
+})
+
+describe(escapeHtml.name, () => {
+  it('should escape ampersands, angle brackets and leave other characters untouched', () => {
+    const result = escapeHtml('a & b < c > d "quoted" \'single\'')
+
+    expect(result).toBe('a &amp; b &lt; c &gt; d "quoted" \'single\'')
+  })
+
+  it('should return an unchanged string when there is nothing to escape', () => {
+    const result = escapeHtml('plain text 123')
+
+    expect(result).toBe('plain text 123')
   })
 })
