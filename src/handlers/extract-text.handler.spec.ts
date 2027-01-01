@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logger } from '../config/logger'
 import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
-import { createMockContext, createMockUserRepository } from '../test/test-helpers'
+import { createMockContext, createMockUser, createMockUserRepository } from '../test/test-helpers'
 import { ExtractTextHandler } from './extract-text.handler'
 
 const { mockPDFParse } = vi.hoisted(() => ({
@@ -67,14 +67,8 @@ describe(ExtractTextHandler.name, () => {
       planType: PlanTypeEnum.Free,
       params: {},
       fileSize: 100,
+      user: createMockUser(),
     })
-    ;(ctx.user as any) = {
-      id: 123,
-      plan_type: PlanTypeEnum.Free,
-      daily_usage_count: 0,
-      is_blocked: false,
-      last_usage_date: new Date(),
-    }
   })
 
   afterEach(() => {

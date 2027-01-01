@@ -329,25 +329,31 @@ describe(ExtractHandler.name, () => {
     })
 
     describe('errors', () => {
-      it('should notify limit exceeded and not reply with extract_error when file size limit exceeded', async () => {
-        ctx.message!.document!.file_size = 20 * 1024 * 1024
+      it.each([
+        {
+          description: 'file size limit exceeded',
+          setup: () => { ctx.message!.document!.file_size = 20 * 1024 * 1024 },
+          expectedReply: 'free_limit_reached',
+          expectGetFileCalled: false,
+        },
+        {
+          description: 'file is not a PDF',
+          setup: () => { ctx.message!.document!.mime_type = 'image/png' },
+          expectedReply: 'invalid_pdf',
+          expectGetFileCalled: true,
+        },
+      ])('should handle $description without replying with extract_error', async ({ setup, expectedReply, expectGetFileCalled }) => {
         const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+        setup()
 
         await handler.events['msg:document'](ctx)
 
-        expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+        expect(ctx.reply).toHaveBeenCalledWith(expectedReply)
         expect(ctx.reply).not.toHaveBeenCalledWith('extract_error')
         expect(loggerSpy).not.toHaveBeenCalled()
-        expect(ctx.getFile).not.toHaveBeenCalled()
-      })
-
-      it('should not reply with generic error if file is not a PDF', async () => {
-        ctx.message!.document!.mime_type = 'image/png'
-
-        await handler.events['msg:document'](ctx)
-
-        expect(ctx.reply).toHaveBeenCalledWith('invalid_pdf')
-        expect(ctx.reply).not.toHaveBeenCalledWith('extract_error')
+        if (!expectGetFileCalled) {
+          expect(ctx.getFile).not.toHaveBeenCalled()
+        }
       })
     })
   })

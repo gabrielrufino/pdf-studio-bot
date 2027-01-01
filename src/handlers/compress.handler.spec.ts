@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logger } from '../config/logger'
 import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
-import { createMockContext, createMockUserRepository } from '../test/test-helpers'
+import { createMockContext, createMockUser, createMockUserRepository } from '../test/test-helpers'
 import { CompressHandler } from './compress.handler'
 
 vi.mock('node:fs/promises', () => ({
@@ -60,14 +60,8 @@ describe(CompressHandler.name, () => {
       planType: PlanTypeEnum.Free,
       params: {},
       fileSize: 100,
+      user: createMockUser(),
     })
-    ;(ctx.user as any) = {
-      id: 123,
-      plan_type: PlanTypeEnum.Free,
-      daily_usage_count: 0,
-      is_blocked: false,
-      last_usage_date: new Date(),
-    }
   })
 
   afterEach(() => {
@@ -129,26 +123,14 @@ describe(CompressHandler.name, () => {
         expect(userRepository.decrementUsage).toHaveBeenCalledWith(123)
       })
 
-      it('should reply with no_reduction message when compressed file is not smaller', async () => {
+      it.each([
+        { description: 'larger than original', content: 'this is larger than the original file' },
+        { description: 'same size as original', content: 'abcd1234' },
+      ])('should reply with no_reduction message when compressed file is $description', async ({ content }) => {
         vi.mocked((await import('node:fs/promises')).default.readFile).mockResolvedValue(Buffer.from('pdf data'))
         vi.mocked(PDFDocument.load).mockResolvedValue({
           getPageCount: vi.fn().mockReturnValue(1),
-          save: vi.fn().mockResolvedValue(Buffer.from('this is larger than the original file')),
-        } as unknown as PDFDocument)
-
-        await handler.events['msg:document']!(ctx)
-
-        expect(ctx.reply).toHaveBeenCalledWith('compress_compressing')
-        expect(ctx.reply).toHaveBeenCalledWith('compress_no_reduction')
-        expect(ctx.replyWithDocument).not.toHaveBeenCalled()
-        expect(userRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
-      })
-
-      it('should reply with no_reduction message when compressed file has the same size', async () => {
-        vi.mocked((await import('node:fs/promises')).default.readFile).mockResolvedValue(Buffer.from('pdf data'))
-        vi.mocked(PDFDocument.load).mockResolvedValue({
-          getPageCount: vi.fn().mockReturnValue(1),
-          save: vi.fn().mockResolvedValue(Buffer.from('abcd1234')),
+          save: vi.fn().mockResolvedValue(Buffer.from(content)),
         } as unknown as PDFDocument)
 
         await handler.events['msg:document']!(ctx)

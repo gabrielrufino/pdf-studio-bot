@@ -164,27 +164,11 @@ describe(JoinHandler.name, () => {
     })
 
     describe('msg:text', () => {
-      it('should trigger joinPDFs when text is "done"', async () => {
-        ctx.message!.text = 'done'
-        ctx.t = (key: string) => key === 'done'
-          ? 'concluído'
-          : key
-        ;(ctx.session.params as JoinParams).paths = [
-          '/tmp/p1.pdf',
-          '/tmp/p2.pdf',
-        ]
-
-        const joinPDFsSpy = vi.spyOn(handler as any, 'joinPDFs').mockImplementation(() => Promise.resolve())
-
-        await handler.events['msg:text'](ctx)
-
-        expect(joinPDFsSpy).toHaveBeenCalledWith(ctx)
-
-        joinPDFsSpy.mockRestore()
-      })
-
-      it('should trigger joinPDFs when text matches localized "done"', async () => {
-        ctx.message!.text = 'concluído'
+      it.each([
+        ['done', 'concluído'],
+        ['concluído', 'concluído'],
+      ])('should trigger joinPDFs when text matches localized "done" (%s)', async (text) => {
+        ctx.message!.text = text
         ctx.t = (key: string) => key === 'done'
           ? 'concluído'
           : key

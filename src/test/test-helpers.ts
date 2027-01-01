@@ -33,6 +33,25 @@ export interface MockContextOverrides {
   [key: string]: unknown
 }
 
+export interface MockUserOverrides {
+  id?: number
+  plan_type?: PlanTypeEnum
+  daily_usage_count?: number
+  is_blocked?: boolean
+  last_usage_date?: Date
+  [key: string]: unknown
+}
+
+export function createMockUser(overrides: MockUserOverrides = {}) {
+  return {
+    id: overrides.id ?? 123,
+    plan_type: overrides.plan_type ?? PlanTypeEnum.Free,
+    daily_usage_count: overrides.daily_usage_count ?? 0,
+    is_blocked: overrides.is_blocked ?? false,
+    last_usage_date: overrides.last_usage_date ?? new Date(),
+  }
+}
+
 export function createMockContext(overrides: MockContextOverrides = {}): CustomContext {
   const userId = overrides.userId ?? 123
   const planType = overrides.planType ?? PlanTypeEnum.Free

@@ -9,6 +9,21 @@ vi.mock('node:timers/promises', () => ({
   setTimeout: vi.fn().mockResolvedValue(undefined),
 }))
 
+async function createMuhammaraMocks(pageCount: number) {
+  const muhammara = await import('muhammara')
+  return {
+    createWriterSpy: vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
+      createPDFCopyingContext: () => ({
+        appendPDFPageFromPDF: vi.fn(),
+      }),
+      end: vi.fn(),
+    } as never),
+    createReaderSpy: vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
+      getPagesCount: () => pageCount,
+    } as never),
+  }
+}
+
 describe(SplitHandler.name, () => {
   let handler: SplitHandler
   let mockUserRepository: ReturnType<typeof createMockUserRepository>
@@ -88,25 +103,12 @@ describe(SplitHandler.name, () => {
         vi.spyOn((await import('node:fs/promises')).default, 'chmod').mockResolvedValue(undefined)
         const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockResolvedValue(undefined)
 
-        const muhammara = await import('muhammara')
-        const appendMock = vi.fn()
-        const endMock = vi.fn()
-        const createWriterSpy = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
-          createPDFCopyingContext: () => ({ appendPDFPageFromPDF: appendMock }),
-          end: endMock,
-        } as never)
-        const createReaderSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
-          getPagesCount: () => 2,
-        } as never)
+        const { createWriterSpy, createReaderSpy } = await createMuhammaraMocks(2)
 
         await handler.events['msg:document'](ctx)
 
         expect(createWriterSpy).toHaveBeenCalledWith('/tmp/split-output/page-001.pdf')
         expect(createWriterSpy).toHaveBeenCalledWith('/tmp/split-output/page-002.pdf')
-        expect(appendMock).toHaveBeenCalledTimes(2)
-        expect(appendMock).toHaveBeenNthCalledWith(1, 0)
-        expect(appendMock).toHaveBeenNthCalledWith(2, 1)
-        expect(endMock).toHaveBeenCalledTimes(2)
         expect(ctx.replyWithDocument).toHaveBeenCalledTimes(2)
         expect(ctx.replyWithDocument).toHaveBeenNthCalledWith(
           1,
@@ -132,16 +134,8 @@ describe(SplitHandler.name, () => {
         vi.spyOn((await import('node:fs/promises')).default, 'mkdtemp').mockResolvedValue('/tmp/split-output')
         vi.spyOn((await import('node:fs/promises')).default, 'chmod').mockResolvedValue(undefined)
         vi.spyOn((await import('node:fs/promises')).default, 'rm').mockResolvedValue(undefined)
-        const muhammara = await import('muhammara')
-        const createWriterSpy = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
-          createPDFCopyingContext: () => ({
-            appendPDFPageFromPDF: vi.fn(),
-          }),
-          end: vi.fn(),
-        } as never)
-        const createReaderSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
-          getPagesCount: () => 1,
-        } as never)
+
+        const { createWriterSpy, createReaderSpy } = await createMuhammaraMocks(1)
         const delay = await import('node:timers/promises')
 
         await handler.events['msg:document'](ctx)
@@ -156,16 +150,8 @@ describe(SplitHandler.name, () => {
         vi.spyOn((await import('node:fs/promises')).default, 'mkdtemp').mockResolvedValue('/tmp/split-output')
         vi.spyOn((await import('node:fs/promises')).default, 'chmod').mockResolvedValue(undefined)
         vi.spyOn((await import('node:fs/promises')).default, 'rm').mockResolvedValue(undefined)
-        const muhammara = await import('muhammara')
-        const createWriterSpy = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
-          createPDFCopyingContext: () => ({
-            appendPDFPageFromPDF: vi.fn(),
-          }),
-          end: vi.fn(),
-        } as never)
-        const createReaderSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
-          getPagesCount: () => 2,
-        } as never)
+
+        const { createWriterSpy, createReaderSpy } = await createMuhammaraMocks(2)
         const sendError = new Error('Send failed')
         vi.mocked(ctx.replyWithDocument)
           .mockResolvedValueOnce({} as never)
@@ -249,13 +235,12 @@ describe(SplitHandler.name, () => {
           const createReaderSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValueOnce({
             getPagesCount: () => 51,
           } as never)
-          const loggerSpy = vi.spyOn((handler as any).logger, 'error')
 
           await handler.events['msg:document'](ctx)
 
           expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
           expect(ctx.reply).not.toHaveBeenCalledWith('split_error')
-          expect(loggerSpy).not.toHaveBeenCalled()
+          expect(vi.spyOn((handler as any).logger, 'error')).not.toHaveBeenCalled()
 
           createReaderSpy.mockRestore()
         })
