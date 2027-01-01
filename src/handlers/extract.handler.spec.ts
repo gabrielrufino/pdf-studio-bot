@@ -1,47 +1,22 @@
-import type { UserRepository } from '../repositories/user.repository'
 import type { CustomContext } from '../types/custom-context.type'
-import fs from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
 import { UserNotFoundError } from '../errors/user-not-found.error'
+import { createMockContext, createMockUserRepository, withTempPdfFile } from '../test/test-helpers'
 import { ExtractHandler } from './extract.handler'
 
 describe(ExtractHandler.name, () => {
   let handler: ExtractHandler
-  let mockUserRepository: UserRepository
-
+  let mockUserRepository: ReturnType<typeof createMockUserRepository>
   let ctx: CustomContext
 
   beforeEach(() => {
     vi.restoreAllMocks()
-    mockUserRepository = {
-      findByTelegramId: vi.fn().mockResolvedValue({ plan_type: 'free' }),
-      incrementUsage: vi.fn().mockResolvedValue({}),
-      decrementUsage: vi.fn().mockResolvedValue({}),
-    } as unknown as UserRepository
+    mockUserRepository = createMockUserRepository()
     handler = new ExtractHandler(mockUserRepository)
-    ctx = {
-      t: (key: string) => key,
-      from: { id: 123 },
-      user: { plan_type: 'free' },
-      session: {
-        command: null,
-        params: { path: null } as any,
-      },
-      message: {
-        document: {
-          mime_type: 'application/pdf',
-          file_size: 1024,
-        },
-      } as any,
-      getFile: vi.fn().mockResolvedValue({
-        download: vi.fn().mockResolvedValue('/tmp/fake.pdf'),
-      }),
-      reply: vi.fn(),
-      replyWithDocument: vi.fn(),
-    } as unknown as CustomContext
+    ctx = createMockContext({
+      params: { path: null },
+    })
   })
 
   it('should have correct command and description', () => {
@@ -63,10 +38,6 @@ describe(ExtractHandler.name, () => {
   describe('events', () => {
     describe('msg:document', () => {
       it('should save downloaded file path and ask for range', async () => {
-        vi.mocked(ctx.getFile).mockResolvedValueOnce({
-          download: vi.fn().mockResolvedValue('/tmp/fake.pdf'),
-        } as any)
-
         await handler.events['msg:document'](ctx)
 
         expect(ctx.getFile).toHaveBeenCalled()
@@ -77,7 +48,7 @@ describe(ExtractHandler.name, () => {
       it('should handle missing download path', async () => {
         vi.mocked(ctx.getFile).mockResolvedValueOnce({
           download: vi.fn().mockResolvedValue(null),
-        } as any)
+        } as never)
 
         const loggerSpy = vi.spyOn((handler as any).logger, 'error')
 
@@ -100,7 +71,7 @@ describe(ExtractHandler.name, () => {
 
       it('should remove previous temporary file before downloading the new one', async () => {
         ;(ctx.session.params as any).path = '/tmp/old.pdf'
-        const rmSpy = vi.spyOn(fs, 'rm')
+        const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm')
 
         await handler.events['msg:document'](ctx)
 
@@ -111,7 +82,7 @@ describe(ExtractHandler.name, () => {
       it('should log error when removing the previous temporary file fails', async () => {
         ;(ctx.session.params as any).path = '/tmp/old.pdf'
         const error = new Error('Delete failed')
-        vi.spyOn(fs, 'rm').mockRejectedValueOnce(error)
+        vi.spyOn((await import('node:fs/promises')).default, 'rm').mockRejectedValueOnce(error)
         const loggerSpy = vi.spyOn((handler as any).logger, 'error')
 
         await handler.events['msg:document'](ctx)
@@ -177,12 +148,8 @@ describe(ExtractHandler.name, () => {
         ['single page 10', '10-10', 1],
         ['range with spaces', ' 1 - 3 ', 3],
       ])('should accept %s', async (_, range, appendCount) => {
-        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-bot-test-extract-range-'))
-        const targetPath = path.join(tempDir, 'test.pdf')
-
-        try {
-          await fs.copyFile(`${process.cwd()}/assets/lorem-ipsum.pdf`, targetPath)
-          ; (ctx.session.params as any).path = targetPath
+        await withTempPdfFile(async (_tempDir, targetPath) => {
+          ;(ctx.session.params as any).path = targetPath
           Object.defineProperty(ctx, 'message', {
             value: { text: range },
           })
@@ -193,7 +160,7 @@ describe(ExtractHandler.name, () => {
           const spyWriter = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
             createPDFCopyingContext: () => ({ appendPDFPageFromPDF: mockAppend }),
             end: mockEnd,
-          } as any)
+          } as never)
 
           await handler.events['msg:text'](ctx)
 
@@ -206,10 +173,7 @@ describe(ExtractHandler.name, () => {
           expect(ctx.reply).not.toHaveBeenCalledWith('extract_invalid_range')
 
           spyWriter.mockRestore()
-        }
-        finally {
-          await fs.rm(tempDir, { recursive: true, force: true })
-        }
+        })
       })
 
       it('should reject reverse range', async () => {
@@ -222,12 +186,8 @@ describe(ExtractHandler.name, () => {
       })
 
       it('should reject ranges beyond the available pages', async () => {
-        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-bot-test-extract-limit-'))
-        const targetPath = path.join(tempDir, 'test.pdf')
-
-        try {
-          await fs.copyFile(`${process.cwd()}/assets/lorem-ipsum.pdf`, targetPath)
-          ; (ctx.session.params as any).path = targetPath
+        await withTempPdfFile(async (_tempDir, targetPath) => {
+          ;(ctx.session.params as any).path = targetPath
           Object.defineProperty(ctx, 'message', {
             value: { text: '1-11' },
           })
@@ -237,10 +197,7 @@ describe(ExtractHandler.name, () => {
           expect(ctx.reply).toHaveBeenCalledWith('extract_invalid_range')
           expect(ctx.replyWithDocument).not.toHaveBeenCalled()
           expect(ctx.reply).not.toHaveBeenCalledWith('extract_extracting')
-        }
-        finally {
-          await fs.rm(tempDir, { recursive: true, force: true })
-        }
+        })
       })
 
       it('should enforce the page count limit', async () => {
@@ -250,7 +207,7 @@ describe(ExtractHandler.name, () => {
         const muhammara = await import('muhammara')
         const readerSpy = vi.spyOn(muhammara.default, 'createReader').mockReturnValue({
           getPagesCount: () => 51,
-        } as any)
+        } as never)
 
         try {
           await handler.events['msg:text'](ctx)
@@ -264,11 +221,7 @@ describe(ExtractHandler.name, () => {
       })
 
       it('should extract pages and send the file', async () => {
-        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-bot-test-extract-'))
-        const targetPath = path.join(tempDir, 'test.pdf')
-
-        try {
-          await fs.copyFile(`${process.cwd()}/assets/lorem-ipsum.pdf`, targetPath)
+        await withTempPdfFile(async (_tempDir, targetPath) => {
           ;(ctx.session.params as any).path = targetPath
           Object.defineProperty(ctx, 'message', {
             value: { text: '1-3' },
@@ -277,12 +230,12 @@ describe(ExtractHandler.name, () => {
           const muhammara = await import('muhammara')
           const mockAppend = vi.fn()
           const mockEnd = vi.fn()
-          const rmSpy = vi.spyOn(fs, 'rm')
+          const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm')
           const resetSpy = vi.spyOn(handler as any, 'resetSession').mockResolvedValue(undefined)
           const spyWriter = vi.spyOn(muhammara.default, 'createWriter').mockReturnValue({
             createPDFCopyingContext: () => ({ appendPDFPageFromPDF: mockAppend }),
             end: mockEnd,
-          } as any)
+          } as never)
 
           await handler.events['msg:text'](ctx)
 
@@ -303,23 +256,17 @@ describe(ExtractHandler.name, () => {
           rmSpy.mockRestore()
           resetSpy.mockRestore()
           spyWriter.mockRestore()
-        }
-        finally {
-          await fs.rm(tempDir, { recursive: true, force: true })
-        }
+        })
       })
-      it('should log error if fs.rm fails in finally block for inputPath', async () => {
-        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-bot-test-extract-rm-'))
-        const targetPath = path.join(tempDir, 'test.pdf')
 
-        try {
-          await fs.copyFile(`${process.cwd()}/assets/lorem-ipsum.pdf`, targetPath)
+      it('should log error if fs.rm fails in finally block for inputPath', async () => {
+        await withTempPdfFile(async (_tempDir, targetPath) => {
           ;(ctx.session.params as any).path = targetPath
           Object.defineProperty(ctx, 'message', {
             value: { text: '1-3' },
           })
 
-          const rmSpy = vi.spyOn(fs, 'rm').mockImplementation(async (filePath) => {
+          const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockImplementation(async (filePath) => {
             if (filePath === targetPath)
               throw new Error('Delete failed')
             return undefined
@@ -333,24 +280,17 @@ describe(ExtractHandler.name, () => {
             path: targetPath,
           }, 'Failed to remove input file.')
           rmSpy.mockRestore()
-        }
-        finally {
-          await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
-        }
+        })
       })
 
       it('should log error if fs.rm fails in finally block for outputPath', async () => {
-        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-bot-test-extract-rm-out-'))
-        const targetPath = path.join(tempDir, 'test.pdf')
-
-        try {
-          await fs.copyFile(`${process.cwd()}/assets/lorem-ipsum.pdf`, targetPath)
+        await withTempPdfFile(async (_tempDir, targetPath) => {
           ;(ctx.session.params as any).path = targetPath
           Object.defineProperty(ctx, 'message', {
             value: { text: '1-3' },
           })
 
-          const rmSpy = vi.spyOn(fs, 'rm').mockImplementation(async (filePath) => {
+          const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockImplementation(async (filePath) => {
             if (typeof filePath === 'string' && filePath.includes('extract-'))
               throw new Error('Delete failed')
             return undefined
@@ -365,10 +305,7 @@ describe(ExtractHandler.name, () => {
           }, 'Failed to remove output file.')
           expect(rmSpy).toHaveBeenCalledWith(expect.any(String), { force: true, recursive: true })
           rmSpy.mockRestore()
-        }
-        finally {
-          await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
-        }
+        })
       })
 
       it('should log error and reply with extract_error if generic error occurs in msg:text', async () => {
@@ -377,7 +314,6 @@ describe(ExtractHandler.name, () => {
           value: { text: '1-3' },
         })
 
-        // Mock muhammara to throw
         const muhammara = await import('muhammara')
         const spy = vi.spyOn(muhammara.default, 'createReader').mockImplementation(() => {
           throw new Error('Fake error')
@@ -394,7 +330,7 @@ describe(ExtractHandler.name, () => {
 
     describe('errors', () => {
       it('should notify limit exceeded and not reply with extract_error when file size limit exceeded', async () => {
-        ctx.message!.document!.file_size = 20 * 1024 * 1024 // 20MB
+        ctx.message!.document!.file_size = 20 * 1024 * 1024
         const loggerSpy = vi.spyOn((handler as any).logger, 'error')
 
         await handler.events['msg:document'](ctx)

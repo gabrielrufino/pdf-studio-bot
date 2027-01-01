@@ -1,10 +1,10 @@
 import type { FeedbackRepository } from '../../repositories/feedback.repository'
 import type { UserRepository } from '../../repositories/user.repository'
-import type { CustomContext } from '../../types/custom-context.type'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../../enums/command.enum'
 import { LanguageEnum } from '../../enums/language.enum'
 import { PlanTypeEnum } from '../../enums/plan-type.enum'
+import { createMockContext } from '../../test/test-helpers'
 import { StatsHandler } from './stats.handler'
 
 describe(StatsHandler.name, () => {
@@ -52,10 +52,7 @@ describe(StatsHandler.name, () => {
       })
       vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(15)
 
-      const ctx = {
-        t: (key: string) => key,
-        reply: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CustomContext
+      const ctx = createMockContext({ params: {} })
 
       await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
 
@@ -84,10 +81,8 @@ describe(StatsHandler.name, () => {
 
       const replyMock = vi.fn().mockResolvedValue(undefined)
 
-      const ctx = {
-        t: (key: string) => key,
-        reply: replyMock,
-      } as unknown as CustomContext
+      const ctx = createMockContext({ params: {} })
+      ctx.reply = replyMock
 
       await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
 
@@ -134,10 +129,8 @@ describe(StatsHandler.name, () => {
 
       const replyMock = vi.fn().mockResolvedValue(undefined)
 
-      const ctx = {
-        t: (key: string) => key,
-        reply: replyMock,
-      } as unknown as CustomContext
+      const ctx = createMockContext({ params: {} })
+      ctx.reply = replyMock
 
       await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
 
@@ -163,10 +156,8 @@ describe(StatsHandler.name, () => {
 
       const replyMock = vi.fn().mockResolvedValue(undefined)
 
-      const ctx = {
-        t: (key: string) => key,
-        reply: replyMock,
-      } as unknown as CustomContext
+      const ctx = createMockContext({ params: {} })
+      ctx.reply = replyMock
 
       await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
 

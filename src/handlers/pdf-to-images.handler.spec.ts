@@ -1,5 +1,4 @@
 import type { InputMediaPhoto } from 'grammy/types'
-import type { UserRepository } from '../repositories/user.repository'
 import type { CustomContext } from '../types/custom-context.type'
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs/promises'
@@ -8,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { UserNotFoundError } from '../errors/user-not-found.error'
+import { createMockContext, createMockUserRepository } from '../test/test-helpers'
 import { PdfToImagesHandler } from './pdf-to-images.handler'
 
 const { mockSetTimeout } = vi.hoisted(() => ({
@@ -39,7 +39,7 @@ vi.mock('muhammara', () => ({
 describe(PdfToImagesHandler.name, () => {
   let handler: PdfToImagesHandler
   let ctx: CustomContext
-  let mockUserRepository: UserRepository
+  let mockUserRepository: ReturnType<typeof createMockUserRepository>
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -49,36 +49,21 @@ describe(PdfToImagesHandler.name, () => {
     vi.mocked(fs.writeFile).mockResolvedValue(undefined)
     mockSetTimeout.mockResolvedValue(undefined)
 
-    mockUserRepository = {
-      incrementUsage: vi.fn().mockResolvedValue({}),
-      decrementUsage: vi.fn().mockResolvedValue({}),
+    mockUserRepository = createMockUserRepository({
       findByTelegramId: vi.fn().mockResolvedValue({ plan_type: PlanTypeEnum.Pro }),
-    } as unknown as UserRepository
+    })
 
     handler = new PdfToImagesHandler(mockUserRepository)
-    ctx = {
-      t: (key: string) => key,
-      from: { id: 123 },
-      user: { plan_type: PlanTypeEnum.Pro },
-      chat: { id: 456 },
-      session: {
-        command: null,
-      },
-      message: {
-        document: {
-          mime_type: 'application/pdf',
-        },
-      },
-      getFile: vi.fn().mockResolvedValue({
-        download: vi.fn().mockResolvedValue('/tmp/test.pdf'),
-      }),
-      reply: vi.fn(),
-      replyWithPhoto: vi.fn(),
-      replyWithDocument: vi.fn(),
-      api: {
-        sendMediaGroup: vi.fn(),
-      },
-    } as unknown as CustomContext
+    ctx = createMockContext({
+      planType: PlanTypeEnum.Pro,
+      params: {},
+      sessionCommand: null,
+    })
+    ;(ctx as any).chat = { id: 456 }
+    ;(ctx as any).replyWithPhoto = vi.fn()
+    ;(ctx as any).api = {
+      sendMediaGroup: vi.fn(),
+    }
   })
 
   it('should have correct command and description', () => {
@@ -104,8 +89,8 @@ describe(PdfToImagesHandler.name, () => {
 
       await sendImageChunks(ctx, images, 25)
 
-      expect(ctx.api.sendMediaGroup).toHaveBeenCalledTimes(3)
-      const calls = vi.mocked(ctx.api.sendMediaGroup).mock.calls
+      expect((ctx as any).api.sendMediaGroup).toHaveBeenCalledTimes(3)
+      const calls = vi.mocked((ctx as any).api.sendMediaGroup).mock.calls
 
       const firstGroup = calls[0][1] as InputMediaPhoto[]
       expect(calls[0][0]).toBe(456)
@@ -152,7 +137,7 @@ describe(PdfToImagesHandler.name, () => {
 
       await sendImageChunks(ctx, images, 11)
 
-      expect(ctx.api.sendMediaGroup).toHaveBeenCalledTimes(1)
+      expect((ctx as any).api.sendMediaGroup).toHaveBeenCalledTimes(1)
       expect(ctx.replyWithPhoto).toHaveBeenCalledWith(
         expect.objectContaining({ filename: 'page-11.png' }),
         { caption: '🖼️ Page 11 of 11' },
@@ -186,26 +171,26 @@ describe(PdfToImagesHandler.name, () => {
           Buffer.from([1]),
           Buffer.from([2]),
         ]
-        vi.mocked(pdf).mockResolvedValue(createMockDocument(2) as any)
+        vi.mocked(pdf).mockResolvedValue(createMockDocument(2) as never)
 
         await handler.events['msg:document'](ctx)
 
         expect(ctx.getFile).toHaveBeenCalled()
-        expect(pdf).toHaveBeenCalledWith('/tmp/test.pdf')
+        expect(pdf).toHaveBeenCalledWith('/tmp/fake.pdf')
         expect(ctx.reply).toHaveBeenCalledWith('pdftoimages_converting')
         expect(fs.mkdtemp).toHaveBeenCalledWith(expect.stringContaining('pdf-studio-bot-pdf-to-images-'))
         expect(fs.chmod).toHaveBeenCalledWith('/tmp/pdf-studio-bot-pdf-to-images-test', 0o700)
         expect(fs.writeFile).toHaveBeenCalledWith('/tmp/pdf-studio-bot-pdf-to-images-test/page-1.png', mockImages[0])
         expect(fs.writeFile).toHaveBeenCalledWith('/tmp/pdf-studio-bot-pdf-to-images-test/page-2.png', mockImages[1])
-        expect(ctx.api.sendMediaGroup).toHaveBeenCalledWith(456, expect.any(Array))
+        expect((ctx as any).api.sendMediaGroup).toHaveBeenCalledWith(456, expect.any(Array))
         expect(fs.rm).toHaveBeenCalledWith('/tmp/pdf-studio-bot-pdf-to-images-test', { force: true, recursive: true })
-        expect(fs.rm).toHaveBeenCalledWith('/tmp/test.pdf', { force: true })
+        expect(fs.rm).toHaveBeenCalledWith('/tmp/fake.pdf', { force: true })
         expect(mockUserRepository.incrementUsage).toHaveBeenCalledWith(123, 50)
       })
 
       it('should convert PDF to images and send them as a photo if only one page', async () => {
         ctx.session.command = CommandEnum.PdfToImages
-        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as any)
+        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as never)
 
         await handler.events['msg:document'](ctx)
 
@@ -244,8 +229,8 @@ describe(PdfToImagesHandler.name, () => {
 
       it('should enforce the page count limit', async () => {
         ctx.session.command = CommandEnum.PdfToImages
-        ctx.user = { plan_type: PlanTypeEnum.Free } as any
-        vi.mocked(pdf).mockResolvedValue(createMockDocument(51) as any)
+        ctx.user = { plan_type: PlanTypeEnum.Free } as never
+        vi.mocked(pdf).mockResolvedValue(createMockDocument(51) as never)
 
         await handler.events['msg:document'](ctx)
 
@@ -256,7 +241,7 @@ describe(PdfToImagesHandler.name, () => {
 
       it('should default missing file size to zero before checking limits', async () => {
         ctx.session.command = CommandEnum.PdfToImages
-        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as any)
+        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as never)
         const checkLimitsSpy = vi.spyOn(handler as any, 'checkLimits')
 
         await handler.events['msg:document'](ctx)
@@ -266,8 +251,8 @@ describe(PdfToImagesHandler.name, () => {
 
       it('should notify limit exceeded for free users', async () => {
         ctx.session.command = CommandEnum.PdfToImages
-        ctx.user = { plan_type: PlanTypeEnum.Free } as any
-        ctx.message!.document!.file_size = 20 * 1024 * 1024 // > 10MB
+        ctx.user = { plan_type: PlanTypeEnum.Free } as never
+        ctx.message!.document!.file_size = 20 * 1024 * 1024
 
         await handler.events['msg:document'](ctx)
 
@@ -276,7 +261,7 @@ describe(PdfToImagesHandler.name, () => {
 
       it('should log error if removing temporary files fails', async () => {
         ctx.session.command = CommandEnum.PdfToImages
-        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as any)
+        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as never)
 
         const rmError = new Error('rm failed')
         vi.mocked(fs.rm).mockImplementation(async (path) => {
@@ -296,11 +281,11 @@ describe(PdfToImagesHandler.name, () => {
 
       it('should log error if removing input file fails', async () => {
         ctx.session.command = CommandEnum.PdfToImages
-        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as any)
+        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as never)
 
         const rmError = new Error('rm input failed')
         vi.mocked(fs.rm).mockImplementation(async (path) => {
-          if (path === '/tmp/test.pdf') {
+          if (path === '/tmp/fake.pdf') {
             throw rmError
           }
         })
@@ -309,7 +294,7 @@ describe(PdfToImagesHandler.name, () => {
         await handler.events['msg:document'](ctx)
 
         expect(loggerSpy).toHaveBeenCalledWith(
-          { error: rmError, path: '/tmp/test.pdf' },
+          { error: rmError, path: '/tmp/fake.pdf' },
           'Failed to remove input file.',
         )
       })
@@ -336,21 +321,17 @@ describe(PdfToImagesHandler.name, () => {
           length: 2,
           [Symbol.asyncIterator]: vi.fn().mockReturnValue(mockImages[Symbol.iterator]()),
         }
-        vi.mocked(pdf).mockResolvedValue(mockDocument as any)
+        vi.mocked(pdf).mockResolvedValue(mockDocument as never)
 
-        const fs = await import('node:fs/promises')
-        vi.mocked(fs.default.writeFile).mockRejectedValue(new Error('Disk full'))
+        vi.mocked(fs.writeFile).mockRejectedValue(new Error('Disk full'))
 
         await handler.events['msg:document'](ctx)
 
-        // Should report generic error to user
         expect(ctx.reply).toHaveBeenCalledWith('pdftoimages_error')
-        // Cleanup must still have happened
-        expect(fs.default.rm).toHaveBeenCalledWith(
+        expect(fs.rm).toHaveBeenCalledWith(
           '/tmp/pdf-studio-bot-pdf-to-images-test',
           expect.objectContaining({ recursive: true }),
         )
-        // Usage must have been reserved and then decremented on failure
         expect(mockUserRepository.incrementUsage).toHaveBeenCalled()
         expect(mockUserRepository.decrementUsage).toHaveBeenCalled()
       })
