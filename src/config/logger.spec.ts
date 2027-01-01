@@ -1,6 +1,6 @@
 import { Writable } from 'node:stream'
 import pino from 'pino'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { deepRedact, SENSITIVE_KEYS } from './logger'
 
@@ -135,5 +135,84 @@ describe('logger', () => {
 
     expect(result.tags).toEqual(['pdf', 'studio', 'bot'])
     expect(result.counts).toEqual([1, 2, 3])
+  })
+
+  it('should preserve null values', () => {
+    const result = deepRedact({
+      name: 'test',
+      data: null,
+    })
+
+    expect(result.name).toBe('test')
+    expect(result.data).toBeNull()
+  })
+
+  it('should handle mixed arrays without throwing', () => {
+    const result = deepRedact({
+      items: [
+        'string',
+        42,
+        true,
+        null,
+        { token: 'secret' },
+      ],
+    })
+
+    const items = result.items as any[]
+    expect(items[0]).toBe('string')
+    expect(items[1]).toBe(42)
+    expect(items[2]).toBe(true)
+    expect(items[3]).toBeNull()
+    expect(items[4].token).toBe('[REDACTED]')
+  })
+})
+
+describe('logger transport', () => {
+  const originalNodeEnv = process.env.NODE_ENV
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv
+    vi.restoreAllMocks()
+    vi.resetModules()
+  })
+
+  it('should configure pino-pretty transport in non-production environments', async () => {
+    vi.resetModules()
+    process.env.NODE_ENV = 'development'
+
+    const pinoModule = await import('pino')
+    const originalTransport = pinoModule.default.transport
+    let transportCalled = false
+
+    pinoModule.default.transport = ((opts: any) => {
+      transportCalled = true
+      return originalTransport(opts)
+    }) as typeof originalTransport
+
+    await import('./logger')
+
+    expect(transportCalled).toBe(true)
+
+    pinoModule.default.transport = originalTransport
+  })
+
+  it('should not configure transport in production', async () => {
+    vi.resetModules()
+    process.env.NODE_ENV = 'production'
+
+    const pinoModule = await import('pino')
+    const originalTransport = pinoModule.default.transport
+    let transportCalled = false
+
+    pinoModule.default.transport = ((opts: any) => {
+      transportCalled = true
+      return originalTransport(opts)
+    }) as typeof originalTransport
+
+    await import('./logger')
+
+    expect(transportCalled).toBe(false)
+
+    pinoModule.default.transport = originalTransport
   })
 })

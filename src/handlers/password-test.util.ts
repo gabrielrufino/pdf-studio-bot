@@ -69,15 +69,22 @@ export function testPasswordBaseHandlerBehavior(
   prefix: string,
 ) {
   it('should have correct command', () => {
-    expect(getHandler().command).toBe(command)
+    expect.assertions(4)
+    const handler = getHandler()
+    expect(handler.command).toBe(command)
+    expect(handler.description).toBeDefined()
+    expect(handler.events).toBeDefined()
+    expect(handler.hasUsageLimits).toBe(true)
   })
 
   describe('onCommand', () => {
     it('should set session command and ask for file', async () => {
+      expect.assertions(4)
       const handler = getHandler()
       const ctx = getCtx()
       await handler.onCommand(ctx)
       expect(ctx.reply).toHaveBeenCalledWith(`${prefix}_send_file`)
+      expect(ctx.reply).toHaveBeenCalledTimes(1)
       expect(ctx.session.command).toBe(command)
       expect(ctx.session.params).toEqual({ path: null })
     })
@@ -85,18 +92,24 @@ export function testPasswordBaseHandlerBehavior(
 
   describe('common events', () => {
     it('should download file on msg:document', async () => {
+      expect.assertions(5)
       const handler = getHandler()
       const ctx = getCtx()
       const filePath = '/tmp/test.pdf'
+      const downloadFn = vi.fn().mockResolvedValue(filePath)
       vi.mocked(ctx.getFile).mockResolvedValueOnce({
-        download: vi.fn().mockResolvedValue(filePath),
+        download: downloadFn,
       } as any)
       await handler.events['msg:document'](ctx)
+      expect(ctx.getFile).toHaveBeenCalledTimes(1)
+      expect(downloadFn).toHaveBeenCalledTimes(1)
       expect(ctx.session.params).toEqual({ path: filePath })
       expect(ctx.reply).toHaveBeenCalledWith(`${prefix}_send_password`)
+      expect(ctx.reply).toHaveBeenCalledTimes(1)
     })
 
     it('should handle errors and keep session for retry', async () => {
+      expect.assertions(6)
       const handler = getHandler()
       const ctx = getCtx()
       const inputPath = '/invalid'
@@ -105,9 +118,12 @@ export function testPasswordBaseHandlerBehavior(
 
       await handler.events['msg:text'](ctx)
 
+      expect(ctx.reply).toHaveBeenCalledWith(`${prefix}_processing`)
       expect(ctx.reply).toHaveBeenCalledWith(`${prefix}_error`)
       expect(ctx.session.command).toBe(command)
-      expect(ctx.session.params.path).toBe(inputPath)
+      expect(ctx.session.params.path).toBe('/invalid')
+      expect(ctx.session.params).toEqual({ path: inputPath })
+      expect(ctx.reply).toHaveBeenCalledTimes(2)
     })
   })
 }

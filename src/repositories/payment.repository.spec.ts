@@ -73,4 +73,140 @@ describe(PaymentRepository.name, () => {
       }),
     ).rejects.toThrow()
   })
+
+  it('should enforce schema — reject non-ObjectId user_id', async () => {
+    const db = client.db('pdf_studio_test')
+
+    // Ensure collection is initialized
+    await paymentRepository.create(new PaymentEntity({
+      user_id: new ObjectId(),
+      amount: 10,
+      currency: CurrencyEnum.XTR,
+    }))
+
+    await expect(
+      db.collection('payments').insertOne({
+        user_id: 'not-an-objectid',
+        amount: 10,
+        currency: CurrencyEnum.XTR,
+        created_at: new Date(),
+        updated_at: new Date(),
+      } as any),
+    ).rejects.toThrow()
+  })
+
+  it('should enforce schema — reject non-int amount', async () => {
+    const db = client.db('pdf_studio_test')
+
+    // Ensure collection is initialized
+    await paymentRepository.create(new PaymentEntity({
+      user_id: new ObjectId(),
+      amount: 10,
+      currency: CurrencyEnum.XTR,
+    }))
+
+    await expect(
+      db.collection('payments').insertOne({
+        user_id: new ObjectId(),
+        amount: 10.5,
+        currency: CurrencyEnum.XTR,
+        created_at: new Date(),
+        updated_at: new Date(),
+      } as any),
+    ).rejects.toThrow()
+  })
+
+  it('should enforce schema — reject non-date created_at', async () => {
+    const db = client.db('pdf_studio_test')
+
+    // Ensure collection is initialized
+    await paymentRepository.create(new PaymentEntity({
+      user_id: new ObjectId(),
+      amount: 10,
+      currency: CurrencyEnum.XTR,
+    }))
+
+    await expect(
+      db.collection('payments').insertOne({
+        user_id: new ObjectId(),
+        amount: 10,
+        currency: CurrencyEnum.XTR,
+        created_at: 'not-a-date',
+        updated_at: new Date(),
+      } as any),
+    ).rejects.toThrow()
+  })
+
+  it('should enforce schema — reject non-date updated_at', async () => {
+    const db = client.db('pdf_studio_test')
+
+    // Ensure collection is initialized
+    await paymentRepository.create(new PaymentEntity({
+      user_id: new ObjectId(),
+      amount: 10,
+      currency: CurrencyEnum.XTR,
+    }))
+
+    await expect(
+      db.collection('payments').insertOne({
+        user_id: new ObjectId(),
+        amount: 10,
+        currency: CurrencyEnum.XTR,
+        created_at: new Date(),
+        updated_at: 'not-a-date',
+      } as any),
+    ).rejects.toThrow()
+  })
+
+  it('should create indexes on fresh collection', async () => {
+    const db = client.db('pdf_studio_test')
+
+    // Drop the collection to ensure clean state
+    await db.dropCollection('payments').catch(() => {})
+
+    // Create a new repository instance
+    const freshRepo = new PaymentRepository(db)
+    await freshRepo.create(new PaymentEntity({
+      user_id: new ObjectId(),
+      amount: 100,
+      currency: CurrencyEnum.XTR,
+    }))
+
+    const indexes = await db.collection('payments').indexes()
+    expect(indexes.some(idx => idx.key.user_id === 1)).toBe(true)
+  })
+
+  describe('validator introspection', () => {
+    it('should have correct bsonType for user_id field', () => {
+      const repo = new PaymentRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.user_id.bsonType).toBe('objectId')
+    })
+
+    it('should have correct bsonType for amount field', () => {
+      const repo = new PaymentRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.amount.bsonType).toBe('int')
+    })
+
+    it('should have correct bsonType for created_at field', () => {
+      const repo = new PaymentRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.created_at.bsonType).toBe('date')
+    })
+
+    it('should have correct bsonType for updated_at field', () => {
+      const repo = new PaymentRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.updated_at.bsonType).toBe('date')
+    })
+  })
+
+  describe('indexes introspection', () => {
+    it('should have user_id in indexes array', () => {
+      const repo = new PaymentRepository(client.db('test'))
+      const indexes = (repo as any).indexes
+      expect(indexes).toContain('user_id')
+    })
+  })
 })

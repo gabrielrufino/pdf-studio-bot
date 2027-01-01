@@ -108,6 +108,53 @@ describe(UserRepository.name, () => {
         created_at: new Date(),
         updated_at: 'string',
       })).rejects.toThrow()
+      // telegram_user must be an object
+      await expect(collection.insertOne({
+        telegram_user: 'not-an-object',
+        is_blocked: false,
+        created_at: new Date(),
+        updated_at: new Date(),
+      })).rejects.toThrow()
+      // is_bot_blocked must be bool
+      await expect(collection.insertOne({
+        telegram_user: { id: 1 },
+        is_blocked: false,
+        is_bot_blocked: 'not-a-bool',
+        created_at: new Date(),
+        updated_at: new Date(),
+      })).rejects.toThrow()
+      // is_admin must be bool
+      await expect(collection.insertOne({
+        telegram_user: { id: 1 },
+        is_blocked: false,
+        is_admin: 'not-a-bool',
+        created_at: new Date(),
+        updated_at: new Date(),
+      })).rejects.toThrow()
+      // daily_usage_count must be int
+      await expect(collection.insertOne({
+        telegram_user: { id: 1 },
+        is_blocked: false,
+        daily_usage_count: 'not-an-int',
+        created_at: new Date(),
+        updated_at: new Date(),
+      })).rejects.toThrow()
+      // last_usage_date must be string or null
+      await expect(collection.insertOne({
+        telegram_user: { id: 1 },
+        is_blocked: false,
+        last_usage_date: 12345,
+        created_at: new Date(),
+        updated_at: new Date(),
+      })).rejects.toThrow()
+      // language must be a valid enum value
+      await expect(collection.insertOne({
+        telegram_user: { id: 1 },
+        is_blocked: false,
+        language: 'invalid-lang',
+        created_at: new Date(),
+        updated_at: new Date(),
+      })).rejects.toThrow()
     })
 
     it('should create the correct indexes', async () => {
@@ -118,6 +165,8 @@ describe(UserRepository.name, () => {
       const db = client.db('pdf_studio_test')
       const indexes = await db.collection('users').indexes()
 
+      // _id index + 3 custom indexes
+      expect(indexes).toHaveLength(4)
       expect(indexes.some(idx => idx.key['telegram_user.id'] === 1)).toBe(true)
       expect(indexes.some(idx => idx.key.last_usage_date === 1)).toBe(true)
       expect(indexes.some(idx => idx.key.created_at === 1)).toBe(true)
@@ -180,6 +229,20 @@ describe(UserRepository.name, () => {
 
       expect(user).toBeDefined()
       expect(user?.daily_usage_count).toBe(6)
+    })
+
+    it('should increment when count is below limit on the same day', async () => {
+      await userRepository.create(new UserEntity({
+        telegram_user: { id: 31, is_bot: false, first_name: 'Test' },
+        daily_usage_count: 2,
+        last_usage_date: new Date().toISOString().split('T')[0],
+      }))
+
+      const user = await userRepository.incrementUsage(31, 3)
+
+      expect(user).toBeDefined()
+      expect(user?.daily_usage_count).toBe(3)
+      expect(user?.last_usage_date).toBe(new Date().toISOString().split('T')[0])
     })
   })
 
@@ -285,6 +348,32 @@ describe(UserRepository.name, () => {
       const user = await userRepository.decrementUsage(202)
 
       expect(user).toBeNull()
+    })
+
+    it('should update the updated_at timestamp', async () => {
+      const oldDate = new Date('2000-01-01')
+      const today = new Date().toISOString().split('T')[0]
+      const db = client.db('pdf_studio_test')
+
+      await db.collection('users').insertOne({
+        telegram_user: { id: 203, is_bot: false, first_name: 'Test' },
+        is_blocked: false,
+        is_bot_blocked: false,
+        is_admin: false,
+        plan_type: PlanTypeEnum.Free,
+        plan_started_at: new Date(),
+        daily_usage_count: 5,
+        last_usage_date: today,
+        language: LanguageEnum.English,
+        created_at: new Date(),
+        updated_at: oldDate,
+      } as any)
+
+      const user = await userRepository.decrementUsage(203)
+
+      expect(user).toBeDefined()
+      expect(user?.daily_usage_count).toBe(4)
+      expect(user?.updated_at.getTime()).toBeGreaterThan(oldDate.getTime())
     })
   })
 
@@ -449,6 +538,27 @@ describe(UserRepository.name, () => {
       expect(counts[PlanTypeEnum.Free]).toBe(1)
       expect(counts[PlanTypeEnum.Pro]).toBe(0)
     })
+
+    it('should not count entries with falsy plan_type', async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').insertOne({
+        telegram_user: { id: 705, is_bot: false, first_name: 'Empty Plan' },
+        is_blocked: false,
+        is_bot_blocked: false,
+        is_admin: false,
+        plan_type: '',
+        plan_started_at: new Date(),
+        daily_usage_count: 0,
+        language: LanguageEnum.English,
+        created_at: new Date(),
+        updated_at: new Date(),
+      } as any, { bypassDocumentValidation: true })
+
+      const counts = await userRepository.countByPlanType()
+      expect(Object.keys(counts)).toHaveLength(2)
+      expect(counts[PlanTypeEnum.Free]).toBe(0)
+      expect(counts[PlanTypeEnum.Pro]).toBe(0)
+    })
   })
 
   describe(UserRepository.prototype.countByLanguage.name, () => {
@@ -482,6 +592,87 @@ describe(UserRepository.name, () => {
       expect(counts[LanguageEnum.Portuguese]).toBe(1)
       expect(counts[LanguageEnum.English]).toBe(0)
       expect(counts[LanguageEnum.Spanish]).toBe(0)
+    })
+
+    it('should not count entries with falsy language', async () => {
+      const db = client.db('pdf_studio_test')
+      await db.collection('users').insertOne({
+        telegram_user: { id: 804, is_bot: false, first_name: 'Empty Lang' },
+        is_blocked: false,
+        is_bot_blocked: false,
+        is_admin: false,
+        plan_type: PlanTypeEnum.Free,
+        plan_started_at: new Date(),
+        daily_usage_count: 0,
+        language: '',
+        created_at: new Date(),
+        updated_at: new Date(),
+      } as any, { bypassDocumentValidation: true })
+
+      const counts = await userRepository.countByLanguage()
+      expect(Object.keys(counts)).toHaveLength(3)
+      expect(counts[LanguageEnum.English]).toBe(0)
+      expect(counts[LanguageEnum.Portuguese]).toBe(0)
+      expect(counts[LanguageEnum.Spanish]).toBe(0)
+    })
+  })
+
+  describe('validator introspection', () => {
+    it('should have correct bsonType for telegram_user field', () => {
+      const repo = new UserRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.telegram_user.bsonType).toBe('object')
+    })
+
+    it('should have correct bsonType for is_bot_blocked field', () => {
+      const repo = new UserRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.is_bot_blocked.bsonType).toBe('bool')
+    })
+
+    it('should have correct bsonType for is_admin field', () => {
+      const repo = new UserRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.is_admin.bsonType).toBe('bool')
+    })
+
+    it('should have correct bsonType for daily_usage_count field', () => {
+      const repo = new UserRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.daily_usage_count.bsonType).toBe('int')
+    })
+
+    it('should have correct bsonType for last_usage_date field', () => {
+      const repo = new UserRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.last_usage_date.bsonType).toEqual(['string', 'null'])
+    })
+
+    it('should have correct bsonType and enum for language field', () => {
+      const repo = new UserRepository(client.db('test'))
+      const validator = (repo as any).validator
+      expect(validator.$jsonSchema.properties.language.bsonType).toBe('string')
+      expect(validator.$jsonSchema.properties.language.enum).toEqual(Object.values(LanguageEnum))
+    })
+  })
+
+  describe('indexes introspection', () => {
+    it('should have telegram_user.id in indexes array', () => {
+      const repo = new UserRepository(client.db('test'))
+      const indexes = (repo as any).indexes
+      expect(indexes).toContain('telegram_user.id')
+    })
+
+    it('should have last_usage_date in indexes array', () => {
+      const repo = new UserRepository(client.db('test'))
+      const indexes = (repo as any).indexes
+      expect(indexes).toContain('last_usage_date')
+    })
+
+    it('should have created_at in indexes array', () => {
+      const repo = new UserRepository(client.db('test'))
+      const indexes = (repo as any).indexes
+      expect(indexes).toContain('created_at')
     })
   })
 })
