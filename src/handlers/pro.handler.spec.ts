@@ -6,6 +6,7 @@ import type { CustomContext } from '../types/custom-context.type'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
 import { CurrencyEnum } from '../enums/currency.enum'
+import { LanguageEnum } from '../enums/language.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { ProHandler } from './pro.handler'
 
@@ -63,8 +64,9 @@ describe(ProHandler.name, () => {
     expect(handler.command).toBe(CommandEnum.Pro)
   })
 
-  it('should have the correct description', () => {
+  it('should have the correct description and no usage limits', () => {
     expect(handler.description).toBe('💎 Get PRO access')
+    expect(handler.hasUsageLimits).toBe(false)
   })
 
   describe(ProHandler.prototype.onCommand.name, () => {
@@ -83,6 +85,83 @@ describe(ProHandler.name, () => {
 
       expect(ctx.reply).toHaveBeenCalledWith(`Active since ${startDate.toLocaleDateString('en')}`, { parse_mode: 'HTML' })
       expect(ctx.session.command).toBeNull()
+    })
+
+    it('should prefer the session language when formatting subscription info', async () => {
+      const startDate = new Date('2026-01-01')
+      const existingUser = createMockUser({
+        plan_type: PlanTypeEnum.Pro,
+        plan_started_at: startDate,
+        language: LanguageEnum.Portuguese,
+      })
+      vi.spyOn(userRepository, 'findByTelegramId').mockResolvedValueOnce(existingUser)
+
+      const ctx = createMockContext({
+        session: { command: null, params: null, language: LanguageEnum.English },
+        t: (key: string) => key === 'subscription_info'
+          ? 'Active since {date}'
+          : key,
+      })
+
+      await handler.onCommand(ctx)
+
+      expect(ctx.reply).toHaveBeenCalledWith(`Active since ${startDate.toLocaleDateString('en')}`, { parse_mode: 'HTML' })
+    })
+
+    it('should use the session language when user language is missing', async () => {
+      const startDate = new Date('2026-01-01')
+      const existingUser = createMockUser({
+        plan_type: PlanTypeEnum.Pro,
+        plan_started_at: startDate,
+      })
+      vi.spyOn(userRepository, 'findByTelegramId').mockResolvedValueOnce(existingUser)
+
+      const ctx = createMockContext({
+        session: { command: null, params: null, language: LanguageEnum.Portuguese },
+        t: (key: string) => key === 'subscription_info'
+          ? 'Active since {date}'
+          : key,
+      })
+
+      await handler.onCommand(ctx)
+
+      expect(ctx.reply).toHaveBeenCalledWith(`Active since ${startDate.toLocaleDateString('pt')}`, { parse_mode: 'HTML' })
+    })
+
+    it('should fall back to the user language when session is missing', async () => {
+      const startDate = new Date('2026-01-01')
+      const existingUser = createMockUser({
+        plan_type: PlanTypeEnum.Pro,
+        plan_started_at: startDate,
+        language: LanguageEnum.Portuguese,
+      })
+      vi.spyOn(userRepository, 'findByTelegramId').mockResolvedValueOnce(existingUser)
+
+      const ctx = createMockContext({
+        session: undefined,
+        t: (key: string) => key === 'subscription_info'
+          ? 'Active since {date}'
+          : key,
+      })
+
+      await expect(handler.onCommand(ctx)).rejects.toThrow()
+
+      expect(ctx.reply).toHaveBeenCalledWith(`Active since ${startDate.toLocaleDateString('pt')}`, { parse_mode: 'HTML' })
+    })
+
+    it('should use a dash when plan_started_at is missing', async () => {
+      const existingUser = createMockUser({ plan_type: PlanTypeEnum.Pro })
+      vi.spyOn(userRepository, 'findByTelegramId').mockResolvedValueOnce(existingUser)
+
+      const ctx = createMockContext({
+        t: (key: string) => key === 'subscription_info'
+          ? 'Active since {date}'
+          : key,
+      })
+
+      await handler.onCommand(ctx)
+
+      expect(ctx.reply).toHaveBeenCalledWith('Active since -', { parse_mode: 'HTML' })
     })
 
     it('should set session command and send invoice with pro_price from config', async () => {
@@ -175,7 +254,11 @@ describe(ProHandler.name, () => {
           plan_type: PlanTypeEnum.Pro,
           plan_started_at: expect.any(Date),
         })
-        expect(paymentRepository.create).toHaveBeenCalled()
+        expect(paymentRepository.create).toHaveBeenCalledWith(expect.objectContaining({
+          user_id: 'user-id',
+          amount: 350,
+          currency: CurrencyEnum.XTR,
+        }))
         expect(ctx.reply).toHaveBeenCalledWith('pro_success')
         expect(ctx.session.command).toBeNull()
       })

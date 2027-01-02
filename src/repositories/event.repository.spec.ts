@@ -40,4 +40,26 @@ describe(EventRepository.name, () => {
       })),
     ).rejects.toThrowError(MongoServerError)
   })
+
+  it('should create indexes for telegram_user.id and created_at', async () => {
+    const database = client.db('pdf_studio_test')
+    const indexes = await database.collection('events').indexes()
+    const indexKeys = indexes.flatMap(index => Object.keys(index.key))
+    expect(indexKeys).toContain('telegram_user.id')
+    expect(indexKeys).toContain('created_at')
+  })
+
+  describe('indexes introspection', () => {
+    it('should have telegram_user.id in indexes array', () => {
+      const repo = new EventRepository(client.db('test'))
+      const indexes = (repo as any).indexes
+      expect(indexes).toContain('telegram_user.id')
+    })
+
+    it('should have created_at in indexes array', () => {
+      const repo = new EventRepository(client.db('test'))
+      const indexes = (repo as any).indexes
+      expect(indexes).toContain('created_at')
+    })
+  })
 })

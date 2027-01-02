@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { UserEntity } from '../entities/user.entity'
 import { LanguageEnum } from '../enums/language.enum'
 import { userRepository } from '../repositories'
 import { i18nMiddleware, locales } from './i18n.middleware'
@@ -103,6 +104,19 @@ describe(i18nMiddleware.name, () => {
     await i18nMiddleware(ctx, next)
 
     expect(ctx.session.language).toBeUndefined()
+    expect(ctx.t('operation_help')).toBe(locales.en.operation_help)
+    expect(next).toHaveBeenCalled()
+  })
+
+  it('should fallback to english if from becomes unavailable during user lookup', async () => {
+    vi.mocked(userRepository.findByTelegramId).mockImplementationOnce(async () => {
+      ctx.from = undefined
+      return new UserEntity({ language: undefined })
+    })
+
+    await i18nMiddleware(ctx, next)
+
+    expect(ctx.session.language).toBe(LanguageEnum.English)
     expect(ctx.t('operation_help')).toBe(locales.en.operation_help)
     expect(next).toHaveBeenCalled()
   })

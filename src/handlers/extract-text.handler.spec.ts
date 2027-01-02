@@ -1,13 +1,18 @@
-import type { UserRepository } from '../repositories/user.repository'
 import type { CustomContext } from '../types/custom-context.type'
 import { Buffer } from 'node:buffer'
-import fs from 'node:fs/promises'
 
+import { InputFile } from 'grammy'
 import { PDFParse } from 'pdf-parse'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logger } from '../config/logger'
+import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
+import { createMockContext, createMockUser, createMockUserRepository } from '../test/test-helpers'
 import { ExtractTextHandler } from './extract-text.handler'
+
+const { mockPDFParse } = vi.hoisted(() => ({
+  mockPDFParse: vi.fn(),
+}))
 
 vi.mock('node:fs/promises', () => ({
   default: {
@@ -25,6 +30,10 @@ vi.mock('node:os', () => ({
 
 vi.mock('pdf-parse', () => ({
   PDFParse: class {
+    constructor(options: unknown) {
+      mockPDFParse(options)
+    }
+
     getText() {
       return Promise.resolve({ text: 'extracted text' })
     }
@@ -44,41 +53,32 @@ vi.mock('../config/logger', () => ({
 }))
 
 describe(ExtractTextHandler.name, () => {
-  let userRepository: UserRepository
+  let userRepository: ReturnType<typeof createMockUserRepository>
   let handler: ExtractTextHandler
-  let ctx: any
+  let ctx: CustomContext
 
   beforeEach(() => {
-    userRepository = {
+    userRepository = createMockUserRepository({
       incrementUsage: vi.fn().mockResolvedValue({}),
       decrementUsage: vi.fn().mockResolvedValue({}),
-    } as unknown as UserRepository
+    })
     handler = new ExtractTextHandler(userRepository)
-
-    ctx = {
-      from: { id: 123 },
-      user: {
-        id: 123,
-        plan_type: PlanTypeEnum.Free,
-        daily_usage_count: 0,
-        is_blocked: false,
-        last_usage_date: new Date(),
-      },
-      t: vi.fn(key => key),
-      reply: vi.fn(),
-      replyWithDocument: vi.fn(),
-      getFile: vi.fn().mockResolvedValue({
-        download: vi.fn().mockResolvedValue('/tmp/input.pdf'),
-      }),
-      session: { params: {} },
-      message: {
-        document: { mime_type: 'application/pdf', file_size: 100 },
-      },
-    } as unknown as CustomContext
+    ctx = createMockContext({
+      planType: PlanTypeEnum.Free,
+      params: {},
+      fileSize: 100,
+      user: createMockUser(),
+    })
   })
 
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('should have correct command and description', () => {
+    expect(handler.command).toBe(CommandEnum.ExtractText)
+    expect(handler.description).toBe('📝 Extract text from a PDF')
+    expect(handler.hasUsageLimits).toBe(true)
   })
 
   describe(ExtractTextHandler.prototype.onCommand.name, () => {
@@ -93,7 +93,8 @@ describe(ExtractTextHandler.name, () => {
   describe('events', () => {
     describe('msg:document', () => {
       it('should successfully extract text and send the document', async () => {
-        vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('pdf data'))
+        const fsPromises = await import('node:fs/promises')
+        vi.mocked(fsPromises.default.readFile).mockResolvedValue(Buffer.from('pdf data'))
 
         const downloadMock = vi.fn().mockResolvedValue('/tmp/input.pdf')
         ctx.getFile = vi.fn().mockResolvedValue({ download: downloadMock })
@@ -101,12 +102,14 @@ describe(ExtractTextHandler.name, () => {
         await handler.events['msg:document']!(ctx)
 
         expect(ctx.reply).toHaveBeenCalledWith('extracttext_extracting')
+        expect(mockPDFParse).toHaveBeenCalledWith({ url: '/tmp/input.pdf' })
 
-        expect(fs.writeFile).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/extract-text-[a-f0-9-]+\.txt/), 'extracted text')
+        expect(vi.mocked(fsPromises.default.writeFile)).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/extract-text-[a-f0-9-]+\.txt/), 'extracted text')
+        expect(InputFile).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/extract-text-[a-f0-9-]+\.txt/), 'extracted-text.txt')
         expect(ctx.replyWithDocument).toHaveBeenCalledWith(expect.any(Object), { caption: 'extracttext_success' })
         expect(userRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
-        expect(fs.rm).toHaveBeenCalledWith('/tmp/input.pdf', { force: true, recursive: true })
-        expect(fs.rm).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/extract-text-[a-f0-9-]+\.txt/), { force: true, recursive: true })
+        expect(vi.mocked(fsPromises.default.rm)).toHaveBeenCalledWith('/tmp/input.pdf', { force: true, recursive: true })
+        expect(vi.mocked(fsPromises.default.rm)).toHaveBeenCalledWith(expect.stringMatching(/\/tmp\/extract-text-[a-f0-9-]+\.txt/), { force: true, recursive: true })
         expect(ctx.session.command).toBeNull()
         expect(ctx.session.params).toBeNull()
       })
@@ -119,20 +122,22 @@ describe(ExtractTextHandler.name, () => {
         expect(ctx.reply).toHaveBeenCalledWith('extracttext_error')
       })
 
-      it('should return silently on InvalidFileError', async () => {
-        ctx.message.document.mime_type = 'image/png'
+      it.each([
+        {
+          description: 'InvalidFileError',
+          setup: () => { ctx.message!.document!.mime_type = 'image/png' },
+          expectedReply: 'invalid_pdf',
+        },
+        {
+          description: 'LimitExceededError',
+          setup: () => { ctx.message!.document!.file_size = 99999999999 },
+          expectedReply: 'free_limit_reached',
+        },
+      ])('should return silently on $description', async ({ setup, expectedReply }) => {
+        setup()
         await handler.events['msg:document']!(ctx)
 
-        expect(ctx.reply).toHaveBeenCalledWith('invalid_pdf')
-        expect(logger.error).not.toHaveBeenCalled()
-        expect(ctx.reply).not.toHaveBeenCalledWith('extracttext_error')
-      })
-
-      it('should return silently on LimitExceededError', async () => {
-        ctx.message.document.file_size = 99999999999 // exceed MAX_FILE_SIZE
-        await handler.events['msg:document']!(ctx)
-
-        expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+        expect(ctx.reply).toHaveBeenCalledWith(expectedReply)
         expect(logger.error).not.toHaveBeenCalled()
         expect(ctx.reply).not.toHaveBeenCalledWith('extracttext_error')
       })
@@ -144,21 +149,27 @@ describe(ExtractTextHandler.name, () => {
 
         await handler.events['msg:document']!(ctx)
 
-        expect(logger.error).toHaveBeenCalled()
+        expect(logger.error).toHaveBeenCalledWith(new Error('Failed to download file'))
         expect(ctx.reply).toHaveBeenCalledWith('extracttext_error')
       })
 
       it('should throw error when text parsing fails or returns non-string', async () => {
-        vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('pdf data'))
+        const fsPromises = await import('node:fs/promises')
+        vi.mocked(fsPromises.default.readFile).mockResolvedValue(Buffer.from('pdf data'))
+
+        ctx.getFile = vi.fn().mockResolvedValue({
+          download: vi.fn().mockResolvedValue('/tmp/input.pdf'),
+        })
+
         const originalGetText = PDFParse.prototype.getText
         PDFParse.prototype.getText = vi.fn().mockResolvedValue({ text: undefined })
 
         try {
           await handler.events['msg:document']!(ctx)
 
-          expect(logger.error).toHaveBeenCalled()
+          expect(logger.error).toHaveBeenCalledWith(new TypeError('Failed to parse text from PDF'))
           expect(ctx.reply).toHaveBeenCalledWith('extracttext_error')
-          expect(fs.rm).toHaveBeenCalledWith('/tmp/input.pdf', { force: true, recursive: true })
+          expect(vi.mocked(fsPromises.default.rm)).toHaveBeenCalledWith('/tmp/input.pdf', { force: true, recursive: true })
         }
         finally {
           PDFParse.prototype.getText = originalGetText
@@ -166,14 +177,18 @@ describe(ExtractTextHandler.name, () => {
       })
 
       it('should log error when fs.rm fails in finally block', async () => {
-        vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('pdf data'))
+        const fsPromises = await import('node:fs/promises')
+        vi.mocked(fsPromises.default.readFile).mockResolvedValue(Buffer.from('pdf data'))
+
+        ctx.getFile = vi.fn().mockResolvedValue({
+          download: vi.fn().mockResolvedValue('/tmp/input.pdf'),
+        })
 
         const rmError = new Error('rm error')
-        vi.mocked(fs.rm).mockRejectedValue(rmError)
+        vi.mocked(fsPromises.default.rm).mockRejectedValue(rmError)
 
         await handler.events['msg:document']!(ctx)
 
-        // Give the un-awaited promises in finally block a tick to resolve
         await new Promise(resolve => setTimeout(resolve, 0))
 
         expect(logger.error).toHaveBeenCalledWith(

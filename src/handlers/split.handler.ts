@@ -46,9 +46,6 @@ export class SplitHandler extends BaseHandler {
 
         const sourcePath = inputPath
         const targetDir = outputDir
-        if (!sourcePath || !targetDir) {
-          throw new Error('Input path or output directory is missing')
-        }
 
         const pdfReader = muhammara.createReader(sourcePath)
         const pagesCount = pdfReader.getPagesCount()

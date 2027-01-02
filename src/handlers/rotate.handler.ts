@@ -69,8 +69,6 @@ export class RotateHandler extends BaseHandler {
           return
 
         const [, degreesStr] = data.split('_')
-        if (!degreesStr)
-          return
         const degreesValue = Number(degreesStr)
 
         if (![90, 180, -90].includes(degreesValue))

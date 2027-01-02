@@ -38,11 +38,11 @@ export async function i18nMiddleware(ctx: CustomContext, next: NextFunction) {
     ctx.session.language = language
   }
 
-  if (!language) {
+  if (!locales[language as string]) {
     language = LanguageEnum.English
   }
 
-  const translations = locales[language as string] || locales.en
+  const translations = locales[language as string]
 
   ctx.t = (key: string) => translations[key] || key
 

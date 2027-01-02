@@ -26,7 +26,7 @@ export class HelpMessage {
     CommandEnum.Help,
   ])
 
-  private static cache = new WeakMap<BaseHandler[], Record<string, { text: string, reply_markup: InlineKeyboard }>>()
+  private static readonly cache = new WeakMap<BaseHandler[], Record<string, { text: string, reply_markup: InlineKeyboard }>>()
 
   constructor(
     private readonly handlers: BaseHandler[],

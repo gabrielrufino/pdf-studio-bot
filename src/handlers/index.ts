@@ -1,6 +1,9 @@
 import type { BaseHandler } from './base.handler'
+import { bot } from '../config/bot'
 import { browser } from '../config/browser'
 import { configurationRepository, feedbackRepository, paymentRepository, userRepository } from '../repositories'
+import { BroadcastHandler } from './admin/broadcast.handler'
+import { StatsHandler } from './admin/stats.handler'
 import { CompressHandler } from './compress.handler'
 import { DownloadHandler } from './download.handler'
 import { ExtractTextHandler } from './extract-text.handler'
@@ -34,6 +37,11 @@ const coreHandlers: Array<BaseHandler> = [
   new SplitHandler(userRepository),
   new StartHandler(userRepository),
   new VersionHandler(),
+]
+
+export const adminHandlers: Array<BaseHandler> = [
+  new BroadcastHandler(userRepository, bot),
+  new StatsHandler(userRepository, feedbackRepository),
 ]
 
 const helpHandler = new HelpHandler(coreHandlers)

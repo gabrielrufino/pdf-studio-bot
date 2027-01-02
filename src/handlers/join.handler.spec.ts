@@ -1,4 +1,3 @@
-import type { UserRepository } from '../repositories/user.repository'
 import type { JoinParams } from '../schemas/join-params.schema'
 import type { CustomContext } from '../types/custom-context.type'
 import fs from 'node:fs/promises'
@@ -8,55 +7,61 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
 import { InvalidFileError } from '../errors/invalid-file.error'
 import { SessionValidationError } from '../errors/session-validation.error'
+import { UserNotFoundError } from '../errors/user-not-found.error'
+import { createMockContext, createMockUserRepository } from '../test/test-helpers'
 import { JoinHandler } from './join.handler'
 
 describe(JoinHandler.name, () => {
   let handler: JoinHandler
-  let mockUserRepository: UserRepository
-
+  let mockUserRepository: ReturnType<typeof createMockUserRepository>
   let ctx: CustomContext
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mockUserRepository = {
-      findByTelegramId: vi.fn().mockResolvedValue({ plan_type: 'free' }),
-      incrementUsage: vi.fn().mockResolvedValue({}),
-      decrementUsage: vi.fn().mockResolvedValue({}),
-    } as unknown as UserRepository
-
+    mockUserRepository = createMockUserRepository()
     handler = new JoinHandler(mockUserRepository)
-    ctx = {
-      t: (key: string) => key,
-      from: { id: 123 },
-      user: { plan_type: 'free' },
-      session: {
-        command: null,
-        params: { paths: [] } as JoinParams,
-      },
-      message: {
-        text: '',
-        document: {
-          mime_type: 'application/pdf',
-          file_name: 'test.pdf',
-        },
-      },
-      getFile: vi.fn(),
-      reply: vi.fn(),
-      replyWithDocument: vi.fn(),
-    } as unknown as CustomContext
+    ctx = createMockContext({
+      params: { paths: [] } as JoinParams,
+      fileName: 'test.pdf',
+    })
+    ;(ctx.message as any).text = ''
   })
 
-  it('should have correct command', () => {
+  function mockFileDownload(filePath = '/tmp/file.pdf') {
+    vi.mocked(ctx.getFile).mockResolvedValueOnce({
+      download: vi.fn().mockResolvedValue(filePath),
+    } as never)
+  }
+
+  async function createTempPdfFiles() {
+    const tempDir = await fs.mkdtemp(join(os.tmpdir(), 'pdf-studio-bot-test-join-'))
+    const paths = [
+      join(tempDir, 'file-1.pdf'),
+      join(tempDir, 'file-2.pdf'),
+    ]
+    await fs.copyFile(join(process.cwd(), 'assets/lorem-ipsum.pdf'), paths[0])
+    await fs.copyFile(join(process.cwd(), 'assets/page-3.pdf'), paths[1])
+    return {
+      paths,
+      cleanup: () => fs.rm(tempDir, { force: true, recursive: true }),
+    }
+  }
+
+  it('should have correct command and description', () => {
     expect(handler.command).toBe(CommandEnum.Join)
+    expect(handler.description).toBe('🔗 Join multiple PDF files into one')
+    expect(handler.hasUsageLimits).toBe(true)
   })
 
   describe(JoinHandler.prototype.onCommand.name, () => {
     it('should set session command and ask for PDF files', async () => {
+      ctx.t = (key: string) => key === 'join_send_files'
+        ? 'Send up to {max} files'
+        : key
+
       await handler.onCommand(ctx)
 
-      expect(ctx.reply).toHaveBeenCalledWith(
-        'join_send_files',
-      )
+      expect(ctx.reply).toHaveBeenCalledWith('Send up to 10 files')
       expect(ctx.session.command).toBe(CommandEnum.Join)
       expect(ctx.session.params).toEqual({ paths: [] })
     })
@@ -66,9 +71,7 @@ describe(JoinHandler.name, () => {
     describe('msg:document', () => {
       it('should add file path to session params', async () => {
         const filePath = '/tmp/file.pdf'
-        vi.mocked(ctx.getFile).mockResolvedValueOnce({
-          download: vi.fn().mockResolvedValue(filePath),
-        } as any)
+        mockFileDownload(filePath)
 
         await handler.events['msg:document'](ctx)
 
@@ -83,11 +86,38 @@ describe(JoinHandler.name, () => {
         await expect(handler.events['msg:document'](ctx)).rejects.toThrow(SessionValidationError)
       })
 
+      it('should throw UserNotFoundError if user is missing', async () => {
+        ctx.user = null
+
+        await expect(handler.events['msg:document'](ctx)).rejects.toThrow(UserNotFoundError)
+        expect(ctx.getFile).not.toHaveBeenCalled()
+      })
+
+      it('should default file size to zero when missing', async () => {
+        const checkLimitsSpy = vi.spyOn(handler as any, 'checkLimits').mockResolvedValue(undefined)
+        mockFileDownload('/tmp/file.pdf')
+        ctx.message!.document!.file_size = undefined
+
+        await handler.events['msg:document'](ctx)
+
+        expect(checkLimitsSpy).toHaveBeenCalledWith(ctx, { fileSize: 0 })
+      })
+
+      it('should use a fallback file name when document has no name', async () => {
+        mockFileDownload('/tmp/file.pdf')
+        ctx.message!.document!.file_name = undefined
+        ctx.t = (key: string) => key === 'join_file_received'
+          ? 'Received {name}'
+          : key
+
+        await handler.events['msg:document'](ctx)
+
+        expect(ctx.reply).toHaveBeenCalledWith('Received file')
+      })
+
       it('should not be vulnerable to string format injection via file_name', async () => {
         const filePath = '/tmp/file.pdf'
-        vi.mocked(ctx.getFile).mockResolvedValueOnce({
-          download: vi.fn().mockResolvedValue(filePath),
-        } as any)
+        mockFileDownload(filePath)
 
         ctx.message!.document!.file_name = 'malicious_{current}_{max}.pdf'
         ctx.t = (key: string) => {
@@ -106,13 +136,16 @@ describe(JoinHandler.name, () => {
 
     describe('msg:document (limit reached)', () => {
       it('should not add file path and notify user if limit reached', async () => {
-        ; (ctx.session.params as JoinParams).paths = Array.from({ length: JoinHandler.MAX_PDF_FILES }, (_, i) => `/tmp/file-${i}.pdf`)
+        ;(ctx.session.params as JoinParams).paths = Array.from({ length: JoinHandler.MAX_PDF_FILES }, (_, i) => `/tmp/file-${i}.pdf`)
+        ctx.t = (key: string) => key === 'join_limit_reached'
+          ? 'Limit of {max} files reached'
+          : key
 
         await handler.events['msg:document'](ctx)
 
         expect(ctx.getFile).not.toHaveBeenCalled()
-        expect((ctx.session.params as JoinParams).paths.length).toBe(JoinHandler.MAX_PDF_FILES)
-        expect(ctx.reply).toHaveBeenCalledWith('join_limit_reached')
+        expect((ctx.session.params as JoinParams).paths).toHaveLength(JoinHandler.MAX_PDF_FILES)
+        expect(ctx.reply).toHaveBeenCalledWith('Limit of 10 files reached')
       })
     })
 
@@ -123,7 +156,7 @@ describe(JoinHandler.name, () => {
         await expect(handler.events['msg:document'](ctx)).rejects.toThrow(InvalidFileError)
 
         expect(ctx.getFile).not.toHaveBeenCalled()
-        expect((ctx.session.params as JoinParams).paths.length).toBe(0)
+        expect((ctx.session.params as JoinParams).paths).toHaveLength(0)
         expect(ctx.reply).toHaveBeenCalledWith(
           'invalid_pdf',
         )
@@ -131,9 +164,15 @@ describe(JoinHandler.name, () => {
     })
 
     describe('msg:text', () => {
-      it('should trigger joinPDFs when text is "done"', async () => {
-        ctx.message!.text = 'done'
-        ; (ctx.session.params as JoinParams).paths = [
+      it.each([
+        ['done', 'concluído'],
+        ['concluído', 'concluído'],
+      ])('should trigger joinPDFs when text matches localized "done" (%s)', async (text) => {
+        ctx.message!.text = text
+        ctx.t = (key: string) => key === 'done'
+          ? 'concluído'
+          : key
+        ;(ctx.session.params as JoinParams).paths = [
           '/tmp/p1.pdf',
           '/tmp/p2.pdf',
         ]
@@ -151,7 +190,7 @@ describe(JoinHandler.name, () => {
 
   describe('joinPDFs', () => {
     it('should reply with warning if less than 2 files', async () => {
-      ; (ctx.session.params as JoinParams).paths = [
+      ;(ctx.session.params as JoinParams).paths = [
         join(process.cwd(), 'assets/page-3.pdf'),
       ]
 
@@ -162,19 +201,20 @@ describe(JoinHandler.name, () => {
       )
     })
 
-    it('should merge real PDFs and send result when 2 or more files', async () => {
-      const tempDir = await fs.mkdtemp(join(os.tmpdir(), 'pdf-studio-bot-test-join-'))
-      const paths = [
-        join(tempDir, 'file-1.pdf'),
-        join(tempDir, 'file-2.pdf'),
-      ]
+    async function withJoinTempFiles(action: () => Promise<void>) {
+      const { paths, cleanup } = await createTempPdfFiles()
+      ;(ctx.session.params as JoinParams).paths = [...paths]
 
       try {
-        await fs.copyFile(join(process.cwd(), 'assets/lorem-ipsum.pdf'), paths[0])
-        await fs.copyFile(join(process.cwd(), 'assets/page-3.pdf'), paths[1])
+        await action()
+      }
+      finally {
+        await cleanup()
+      }
+    }
 
-        ; (ctx.session.params as JoinParams).paths = [...paths]
-
+    it('should merge real PDFs and send result when 2 or more files', async () => {
+      await withJoinTempFiles(async () => {
         await (handler as any).joinPDFs(ctx)
 
         expect(ctx.reply).toHaveBeenCalledWith('join_merging')
@@ -191,36 +231,11 @@ describe(JoinHandler.name, () => {
 
         expect(ctx.session.command).toBeNull()
         expect(ctx.session.params).toBeNull()
-      }
-      finally {
-        await fs.rm(tempDir, { force: true, recursive: true })
-      }
-    })
-
-    it('should handle errors and notify user if muhammara fails', async () => {
-      ; (ctx.session.params as JoinParams).paths = ['/invalid/path/1.pdf', '/invalid/path/2.pdf']
-
-      await (handler as any).joinPDFs(ctx)
-
-      expect(ctx.reply).toHaveBeenCalledWith(
-        'join_error',
-      )
-      expect(ctx.session.command).toBeNull()
+      })
     })
 
     it('should log error if removing temporary folder fails', async () => {
-      const tempDir = await fs.mkdtemp(join(os.tmpdir(), 'pdf-studio-bot-test-join-err-'))
-      const paths = [
-        join(tempDir, 'file-1.pdf'),
-        join(tempDir, 'file-2.pdf'),
-      ]
-
-      try {
-        await fs.copyFile(join(process.cwd(), 'assets/lorem-ipsum.pdf'), paths[0])
-        await fs.copyFile(join(process.cwd(), 'assets/page-3.pdf'), paths[1])
-
-        ; (ctx.session.params as JoinParams).paths = [...paths]
-
+      await withJoinTempFiles(async () => {
         const fsPromises = await import('node:fs/promises')
         vi.spyOn(fsPromises.default, 'rm').mockRejectedValueOnce(new Error('rm failed'))
         const loggerSpy = vi.spyOn((handler as any).logger, 'error')
@@ -230,10 +245,20 @@ describe(JoinHandler.name, () => {
         expect(loggerSpy).toHaveBeenCalledWith(expect.objectContaining({
           error: expect.any(Error),
         }), expect.stringContaining('Failed to remove'))
-      }
-      finally {
-        await fs.rm(tempDir, { recursive: true, force: true })
-      }
+      })
+    })
+
+    it('should handle errors and notify user if muhammara fails', async () => {
+      ;(ctx.session.params as JoinParams).paths = ['/invalid/path/1.pdf', '/invalid/path/2.pdf']
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+
+      await (handler as any).joinPDFs(ctx)
+
+      expect(loggerSpy).toHaveBeenCalledWith(expect.any(Error))
+      expect(ctx.reply).toHaveBeenCalledWith(
+        'join_error',
+      )
+      expect(ctx.session.command).toBeNull()
     })
 
     it('should reply with warning if text is not "done"', async () => {

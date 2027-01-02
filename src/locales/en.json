@@ -84,5 +84,21 @@
   "compress_compressing": "🔄 Compressing your PDF file...",
   "compress_success": "✅ Here is your compressed PDF file!",
   "compress_error": "❌ An error occurred while compressing your PDF file. Please try again later.",
-  "compress_no_reduction": "⚠️ The file could not be compressed further. The result would be the same size or larger than the original."
+  "compress_no_reduction": "⚠️ The file could not be compressed further. The result would be the same size or larger than the original.",
+  "admin_access_denied": "⛔ Access denied.",
+  "broadcast_prompt_pt": "📢 <b>Broadcast</b>\n\nSend the message in Portuguese or /skip to skip.",
+  "broadcast_prompt_en": "📢 <b>Broadcast</b>\n\nSend the message in English or /skip to skip.",
+  "broadcast_prompt_es": "📢 <b>Broadcast</b>\n\nSend the message in Spanish or /skip to skip.",
+  "broadcast_cancelled": "❌ Broadcast cancelled.",
+  "broadcast_no_messages": "⚠️ Please provide at least one message in Portuguese, English, or Spanish.",
+  "broadcast_started": "🚀 Broadcast started! Sending messages...",
+  "broadcast_completed": "✅ Broadcast completed!\n\n📤 Sent: {sent}\n❌ Failed: {failed}\n🚫 Blocked: {blocked}",
+  "stats_header": "📊 <b>Statistics</b>",
+  "stats_users": "<b>Users</b>",
+  "stats_total": "Total",
+  "stats_processed_today": "Processed PDFs today",
+  "stats_blocked": "Blocked the bot",
+  "stats_plans": "<b>Plans</b>",
+  "stats_languages": "<b>Languages</b>",
+  "stats_feedbacks": "Feedback"
 }

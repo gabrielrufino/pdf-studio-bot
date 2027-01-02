@@ -2,7 +2,7 @@ FROM node:24-alpine AS builder
 
 # Install dependencies needed for native modules and enable pnpm
 # hadolint ignore=DL3018
-RUN apk add --no-cache python3 make g++ chromium && \
+RUN apk add --no-cache chromium g++ make python3 && \
     corepack enable
 
 WORKDIR /app

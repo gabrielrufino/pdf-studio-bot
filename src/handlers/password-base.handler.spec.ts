@@ -83,15 +83,19 @@ describe(PasswordBaseHandler.name, () => {
       it('should remove previous temporary file if it exists', async () => {
         ctx.session.params = { path: '/tmp/old.pdf' }
         await handler.events['msg:document'](ctx)
-        expect(fs.rm).toHaveBeenCalledWith('/tmp/old.pdf', expect.any(Object))
+        expect(fs.rm).toHaveBeenCalledWith('/tmp/old.pdf', { force: true, recursive: true })
       })
 
       it('should handle fs.rm error silently', async () => {
         ctx.session.params = { path: '/tmp/old.pdf' }
+        const error = new Error('rm failed')
         const loggerSpy = vi.spyOn((handler as any).logger, 'error')
-        vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('rm failed'))
+        vi.spyOn(fs, 'rm').mockRejectedValueOnce(error)
         await handler.events['msg:document'](ctx)
-        expect(loggerSpy).toHaveBeenCalled()
+        expect(loggerSpy).toHaveBeenCalledWith(
+          { error, path: '/tmp/old.pdf' },
+          'Failed to remove previous temporary file.',
+        )
         expect(ctx.reply).toHaveBeenCalledWith('test_send_password')
       })
     })
@@ -109,16 +113,20 @@ describe(PasswordBaseHandler.name, () => {
           value: { text: 'mypassword' },
           writable: true,
         })
+        const resetSpy = vi.spyOn(handler as any, 'resetSession').mockResolvedValue(undefined)
         await handler.events['msg:text'](ctx)
 
         expect(ctx.reply).toHaveBeenCalledWith('test_processing')
         expect(ctx.deleteMessage).toHaveBeenCalled()
-        expect(fs.mkdtemp).toHaveBeenCalled()
+        expect(fs.mkdtemp).toHaveBeenCalledWith(expect.stringContaining('pdf-studio-bot-test-'))
         expect(fs.chmod).toHaveBeenCalled()
+        expect(fs.writeFile).toHaveBeenCalledWith('/tmp/pdf-studio-bot-test-/output.pdf', 'test content')
         expect(ctx.replyWithDocument).toHaveBeenCalledWith(expect.any(InputFile), { caption: 'test_success' })
         expect(mockUserRepository.incrementUsage).toHaveBeenCalledWith(123, 3)
-        expect(fs.rm).toHaveBeenCalledWith('/tmp/input.pdf', expect.any(Object))
-        expect(fs.rm).toHaveBeenCalledWith('/tmp/pdf-studio-bot-test-', expect.any(Object))
+        expect(fs.rm).toHaveBeenCalledWith('/tmp/input.pdf', { force: true, recursive: true })
+        expect(fs.rm).toHaveBeenCalledWith('/tmp/pdf-studio-bot-test-', { force: true, recursive: true })
+        expect(resetSpy).toHaveBeenCalled()
+        resetSpy.mockRestore()
       })
 
       it('should handle processPDF error and reply with error', async () => {
@@ -127,8 +135,25 @@ describe(PasswordBaseHandler.name, () => {
           value: { text: 'fail' },
           writable: true,
         })
+        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
         await handler.events['msg:text'](ctx)
+        expect(loggerSpy).toHaveBeenCalledWith(new Error('Processing failed'))
         expect(ctx.reply).toHaveBeenCalledWith('test_error')
+      })
+
+      it('should not decrement usage when a failure happens after delivery', async () => {
+        ctx.session.params = { path: '/tmp/input.pdf' }
+        Object.defineProperty(ctx, 'message', {
+          value: { text: 'mypassword' },
+          writable: true,
+        })
+        vi.spyOn(handler as any, 'resetSession').mockRejectedValueOnce(new Error('reset failed'))
+
+        await handler.events['msg:text'](ctx)
+
+        expect(ctx.replyWithDocument).toHaveBeenCalled()
+        expect(ctx.reply).toHaveBeenCalledWith('test_error')
+        expect(mockUserRepository.decrementUsage).not.toHaveBeenCalled()
       })
 
       it.each([

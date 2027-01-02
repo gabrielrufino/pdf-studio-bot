@@ -3,9 +3,11 @@ import type { CustomContext } from '../types/custom-context.type'
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs/promises'
 import { InlineKeyboard } from 'grammy'
+import { PDFDocument } from 'pdf-lib'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandEnum } from '../enums/command.enum'
 import { LimitExceededError } from '../errors/limit-exceeded.error'
+import { UserNotFoundError } from '../errors/user-not-found.error'
 import { RotateHandler } from './rotate.handler'
 
 const { mockSetRotation } = vi.hoisted(() => {
@@ -113,15 +115,28 @@ describe(RotateHandler.name, () => {
     it('should save file_id and show inline keyboard', async () => {
       await handler.events['msg:document'](ctx)
       expect(ctx.session.params).toEqual({ file_id: 'doc-id' })
+      const expectedKeyboard = new InlineKeyboard()
+        .text('90°', 'rotate_90')
+        .text('180°', 'rotate_180')
+        .text('-90°', 'rotate_-90')
       expect(ctx.reply).toHaveBeenCalledWith('rotate_choose_degrees', {
-        reply_markup: expect.any(InlineKeyboard),
+        reply_markup: expectedKeyboard,
       })
     })
 
     it('should throw UserNotFoundError if no user', async () => {
       ctx.user = null as any
       await handler.events['msg:document'](ctx)
+      expect((handler as any).logger.error).toHaveBeenCalledWith(expect.any(UserNotFoundError))
       expect(ctx.reply).toHaveBeenCalledWith('rotate_error')
+    })
+
+    it('should return silently on InvalidFileError', async () => {
+      ctx.message!.document!.mime_type = 'image/png'
+      await handler.events['msg:document'](ctx)
+      expect(ctx.reply).toHaveBeenCalledWith('invalid_pdf')
+      expect(ctx.reply).not.toHaveBeenCalledWith('rotate_error')
+      expect((handler as any).logger.error).not.toHaveBeenCalled()
     })
   })
 
@@ -172,8 +187,57 @@ describe(RotateHandler.name, () => {
 
     it('should throw UserNotFoundError if no user in callback', async () => {
       ctx.user = null as any
+      ctx.session.params = { file_id: 'doc-id' }
       await handler.events.callback_query(ctx)
+      expect((handler as any).logger.error).toHaveBeenCalledWith(expect.any(UserNotFoundError))
       expect(ctx.reply).toHaveBeenCalledWith('rotate_error')
+      expect(ctx.replyWithDocument).not.toHaveBeenCalled()
+    })
+
+    it('should default missing file size to zero before checking limits', async () => {
+      ctx.session.params = { file_id: 'doc-id' }
+      vi.mocked(ctx.api.getFile).mockResolvedValueOnce({
+        download: vi.fn().mockResolvedValue('/tmp/test.pdf'),
+      } as any)
+      const checkLimitsSpy = vi.spyOn(handler as any, 'checkLimits')
+
+      await handler.events.callback_query(ctx)
+
+      expect(checkLimitsSpy).toHaveBeenNthCalledWith(1, ctx, { fileSize: 0 })
+    })
+
+    it('should enforce the page count limit', async () => {
+      ctx.session.params = { file_id: 'doc-id' }
+      vi.mocked(PDFDocument.load).mockResolvedValueOnce({
+        getPageCount: vi.fn().mockReturnValue(51),
+        getPages: vi.fn().mockReturnValue([
+          {
+            getRotation: vi.fn().mockReturnValue({ angle: 0 }),
+            setRotation: vi.fn(),
+          },
+        ]),
+        save: vi.fn().mockResolvedValue(Buffer.from('test')),
+      } as unknown as PDFDocument)
+
+      await handler.events.callback_query(ctx)
+
+      expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+      expect(ctx.replyWithDocument).not.toHaveBeenCalled()
+    })
+
+    it('should log and reply with error when download fails', async () => {
+      ctx.session.params = { file_id: 'doc-id' }
+      vi.mocked(ctx.api.getFile).mockResolvedValueOnce({
+        download: vi.fn().mockResolvedValue(undefined),
+        file_size: 100,
+      } as any)
+
+      await handler.events.callback_query(ctx)
+
+      expect((handler as any).logger.error).toHaveBeenCalledWith(new Error('Failed to download file'))
+      expect(ctx.reply).toHaveBeenCalledWith('rotate_error')
+      expect(ctx.replyWithDocument).not.toHaveBeenCalled()
+      expect(userRepository.decrementUsage).toHaveBeenCalledWith(1)
     })
 
     it('should ignore LimitExceededError gracefully', async () => {
@@ -204,22 +268,17 @@ describe(RotateHandler.name, () => {
       )
     })
 
-    it('should ignore non-rotate callbacks', async () => {
-      ctx.callbackQuery!.data = 'other'
+    it.each([
+      ['non-rotate callback', 'other'],
+      ['prefix mismatch', 'foo_90'],
+      ['missing degrees', 'rotate_'],
+      ['invalid degrees', 'rotate_45'],
+    ])('should ignore %s', async (_, data) => {
+      ctx.callbackQuery!.data = data
       await handler.events.callback_query(ctx)
+      expect(ctx.answerCallbackQuery).not.toHaveBeenCalled()
       expect(ctx.editMessageText).not.toHaveBeenCalled()
-    })
-
-    it('should handle missing degrees', async () => {
-      ctx.callbackQuery!.data = 'rotate_'
-      await handler.events.callback_query(ctx)
-      expect(ctx.editMessageText).not.toHaveBeenCalled()
-    })
-
-    it('should handle invalid degrees', async () => {
-      ctx.callbackQuery!.data = 'rotate_45'
-      await handler.events.callback_query(ctx)
-      expect(ctx.editMessageText).not.toHaveBeenCalled()
+      expect(ctx.replyWithDocument).not.toHaveBeenCalled()
     })
   })
 })

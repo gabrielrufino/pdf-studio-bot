@@ -153,7 +153,7 @@ describe(HelpMessage.name, () => {
 
       new HelpMessage(mockHandlers, ctx1).build()
 
-      expect(t.mock.calls.length).toBe(callCountAfterFirst)
+      expect(t.mock.calls).toHaveLength(callCountAfterFirst)
     })
 
     it('should use operation_subscription for pro users and operation_pro for free users', () => {
@@ -178,6 +178,42 @@ describe(HelpMessage.name, () => {
 
       expect(freeKeyboard.inline_keyboard[0][0].text).toBe('operation_pro')
       expect(proKeyboard.inline_keyboard[0][0].text).toBe('operation_subscription')
+    })
+
+    it('should store pro and free results under distinct cache keys', () => {
+      const handlers: BaseHandler[] = [
+        { command: CommandEnum.Pro, description: '' } as unknown as BaseHandler,
+      ]
+      const freeCtx = createMockCtx({
+        session: { language: LanguageEnum.English },
+        user: { plan_type: PlanTypeEnum.Free } as NonNullable<CustomContext['user']>,
+      })
+      const proCtx = createMockCtx({
+        session: { language: LanguageEnum.English },
+        user: { plan_type: PlanTypeEnum.Pro } as NonNullable<CustomContext['user']>,
+      })
+
+      new HelpMessage(handlers, freeCtx).build()
+      new HelpMessage(handlers, proCtx).build()
+
+      // @ts-expect-error cache is private
+      const handlersCache = HelpMessage.cache.get(handlers)
+      expect(Object.keys(handlersCache ?? {})).toEqual(['en_free', 'en_pro'])
+    })
+
+    it('should use the operation command key for non-Pro handlers even for Pro users', () => {
+      const handlers: BaseHandler[] = [
+        { command: CommandEnum.Download, description: '' } as unknown as BaseHandler,
+      ]
+      const proCtx = createMockCtx({
+        session: { language: LanguageEnum.English },
+        user: { plan_type: PlanTypeEnum.Pro } as NonNullable<CustomContext['user']>,
+      })
+
+      const result = new HelpMessage(handlers, proCtx).build()
+      const keyboard = result.reply_markup as InlineKeyboard
+
+      expect(keyboard.inline_keyboard[0][0].text).toBe('operation_download')
     })
   })
 })

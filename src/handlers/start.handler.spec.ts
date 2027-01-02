@@ -24,8 +24,10 @@ describe(StartHandler.name, () => {
     expect(handler).toBeDefined()
   })
 
-  it('should have the correct command', () => {
+  it('should have the correct command, description, and no usage limits', () => {
     expect(handler.command).toBe(CommandEnum.Start)
+    expect(handler.description).toBe('🚀 Start using the bot')
+    expect(handler.hasUsageLimits).toBe(false)
   })
 
   describe(StartHandler.prototype.onCommand.name, () => {

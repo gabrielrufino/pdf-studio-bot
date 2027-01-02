@@ -1,4 +1,4 @@
-import type { Collection, CreateCollectionOptions, Db, Document, ObjectId } from 'mongodb'
+import type { Collection, CreateCollectionOptions, Db, Document, Filter, ObjectId } from 'mongodb'
 import { EnsureInitialized } from '../decorators/ensure-initialized.decorator'
 
 export abstract class BaseRepository<T extends Document & { updated_at: Date }> {
@@ -74,5 +74,10 @@ export abstract class BaseRepository<T extends Document & { updated_at: Date }> 
     )
 
     return result as T | null
+  }
+
+  @EnsureInitialized
+  public async count(filter: Filter<T> = {}): Promise<number> {
+    return this.collection.countDocuments(filter)
   }
 }

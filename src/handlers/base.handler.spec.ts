@@ -1,12 +1,14 @@
 import type { UserRepository } from '../repositories/user.repository'
 import type { CustomContext } from '../types/custom-context.type'
-import fs from 'node:fs/promises'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DAILY_LIMITS, MAX_FILE_SIZE, MAX_PAGES, MAX_PRO_FILE_SIZE, MAX_PRO_PAGES } from '../config/constants'
 import { CommandEnum } from '../enums/command.enum'
 import { PlanTypeEnum } from '../enums/plan-type.enum'
 import { InvalidFileError } from '../errors/invalid-file.error'
 import { LimitExceededError } from '../errors/limit-exceeded.error'
+import { SessionValidationError } from '../errors/session-validation.error'
+import { UserNotFoundError } from '../errors/user-not-found.error'
+import { createMockContext, createMockUserRepository } from '../test/test-helpers'
 import { BaseHandler } from './base.handler'
 
 describe(BaseHandler.name, () => {
@@ -16,7 +18,6 @@ describe(BaseHandler.name, () => {
     readonly events = {}
     async onCommand() {}
 
-    // Expose protected methods for testing
     public async setSessionCommand(ctx: CustomContext) {
       await super.setSessionCommand(ctx)
     }
@@ -51,6 +52,16 @@ describe(BaseHandler.name, () => {
       action: (markDelivered: () => void) => Promise<void>,
     ) {
       return super.runWithUsage(ctx, userRepository, action)
+    }
+
+    public async processDocument(
+      ctx: CustomContext,
+      userRepository: UserRepository,
+      processing: (inputPath: string) => Promise<void>,
+      errorKey: string,
+      paths: { inputPath?: string, outputPath?: string },
+    ) {
+      return super.processDocument(ctx, userRepository, processing, errorKey, paths)
     }
   }
 
@@ -146,7 +157,7 @@ describe(BaseHandler.name, () => {
         },
       } as unknown as CustomContext
 
-      const rmSpy = vi.spyOn(fs, 'rm').mockResolvedValue(undefined)
+      const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockResolvedValue(undefined)
 
       await handler.resetSession(ctx)
 
@@ -165,7 +176,7 @@ describe(BaseHandler.name, () => {
         },
       } as unknown as CustomContext
 
-      const rmSpy = vi.spyOn(fs, 'rm').mockResolvedValue(undefined)
+      const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockResolvedValue(undefined)
 
       await handler.resetSession(ctx)
 
@@ -185,7 +196,7 @@ describe(BaseHandler.name, () => {
         },
       } as unknown as CustomContext
 
-      const rmSpy = vi.spyOn(fs, 'rm').mockResolvedValue(undefined)
+      const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockResolvedValue(undefined)
 
       await handler.resetSession(ctx)
 
@@ -204,7 +215,7 @@ describe(BaseHandler.name, () => {
       } as unknown as CustomContext
 
       const error = new Error('Permission denied')
-      const rmSpy = vi.spyOn(fs, 'rm').mockRejectedValue(error)
+      const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockRejectedValue(error)
       const loggerSpy = vi.spyOn((handler as any).logger, 'error')
 
       await handler.resetSession(ctx)
@@ -222,20 +233,24 @@ describe(BaseHandler.name, () => {
           success: true,
           data: { foo: 'bar' },
         }),
-      } as any
+      } as never
       const result = (handler as any).validateParams(schema, { foo: 'bar' })
       expect(result).toEqual({ foo: 'bar' })
     })
 
-    it('should throw SessionValidationError if validation fails', () => {
+    it('should throw SessionValidationError and log if validation fails', () => {
       const handler = new TestHandler()
+      const error = new Error('Validation failed')
       const schema = {
         safeParse: vi.fn().mockReturnValue({
           success: false,
-          error: new Error('Validation failed'),
+          error,
         }),
-      } as any
-      expect(() => (handler as any).validateParams(schema, { foo: 'bar' })).toThrow()
+      } as never
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+
+      expect(() => (handler as any).validateParams(schema, { foo: 'bar' })).toThrow(SessionValidationError)
+      expect(loggerSpy).toHaveBeenCalledWith({ error }, 'Session validation failed.')
     })
   })
 
@@ -374,9 +389,9 @@ describe(BaseHandler.name, () => {
       const ctx = {
         user: { plan_type: PlanTypeEnum.Free },
       } as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn(),
-      } as unknown as UserRepository
+      })
 
       const result = await handler.incrementUsage(ctx, mockUserRepository)
       expect(result).toBe(false)
@@ -390,9 +405,9 @@ describe(BaseHandler.name, () => {
         user: null,
       } as unknown as CustomContext
       const mockUserResult = { id: 123, daily_usage_count: 1, plan_type: PlanTypeEnum.Free }
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn().mockResolvedValue(mockUserResult),
-      } as unknown as UserRepository
+      })
 
       const result = await handler.incrementUsage(ctx, mockUserRepository)
       expect(result).toBe(true)
@@ -407,9 +422,9 @@ describe(BaseHandler.name, () => {
         user: { plan_type: PlanTypeEnum.Pro },
       } as unknown as CustomContext
       const mockUserResult = { id: 123, daily_usage_count: 1, plan_type: PlanTypeEnum.Pro }
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn().mockResolvedValue(mockUserResult),
-      } as unknown as UserRepository
+      })
 
       const result = await handler.incrementUsage(ctx, mockUserRepository)
       expect(result).toBe(true)
@@ -425,9 +440,9 @@ describe(BaseHandler.name, () => {
         user: { plan_type: PlanTypeEnum.Free },
         reply: vi.fn(),
       } as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn().mockResolvedValue(null),
-      } as unknown as UserRepository
+      })
 
       const result = await handler.incrementUsage(ctx, mockUserRepository)
       expect(result).toBe(false)
@@ -439,9 +454,9 @@ describe(BaseHandler.name, () => {
     it('should return false if ctx.from is undefined', async () => {
       const handler = new TestHandler()
       const ctx = {} as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         decrementUsage: vi.fn(),
-      } as unknown as UserRepository
+      })
 
       const result = await handler.decrementUsage(ctx, mockUserRepository)
       expect(result).toBe(false)
@@ -455,9 +470,9 @@ describe(BaseHandler.name, () => {
         user: null,
       } as unknown as CustomContext
       const mockUserResult = { id: 123, daily_usage_count: 0, plan_type: PlanTypeEnum.Free }
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         decrementUsage: vi.fn().mockResolvedValue(mockUserResult),
-      } as unknown as UserRepository
+      })
 
       const result = await handler.decrementUsage(ctx, mockUserRepository)
       expect(result).toBe(true)
@@ -471,12 +486,165 @@ describe(BaseHandler.name, () => {
         from: { id: 123 },
         user: { plan_type: PlanTypeEnum.Free },
       } as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         decrementUsage: vi.fn().mockResolvedValue(null),
-      } as unknown as UserRepository
+      })
 
       const result = await handler.decrementUsage(ctx, mockUserRepository)
       expect(result).toBe(false)
+    })
+  })
+
+  describe(TestHandler.prototype.processDocument, () => {
+    function createDocumentCtx(overrides: Record<string, unknown> = {}) {
+      return createMockContext({
+        params: null,
+        sessionCommand: null,
+        ...overrides,
+      })
+    }
+
+    function createUsageRepository() {
+      return createMockUserRepository({
+        incrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
+        decrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
+      })
+    }
+
+    it('should process the document and reset the session with its paths', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx()
+      const repository = createUsageRepository()
+      const paths: { inputPath?: string, outputPath?: string } = {}
+      const processing = vi.fn(async () => {
+        paths.outputPath = '/tmp/output.pdf'
+      })
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'test_error', paths)
+
+      expect(processing).toHaveBeenCalledWith('/tmp/fake.pdf')
+      expect(repository.incrementUsage).toHaveBeenCalledWith(123, DAILY_LIMITS[PlanTypeEnum.Free])
+      expect(ctx.reply).not.toHaveBeenCalled()
+      expect(ctx.session.params).toEqual({
+        paths: ['/tmp/fake.pdf', '/tmp/output.pdf'],
+      })
+    })
+
+    it('should reset the session with only existing paths', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx()
+      const repository = createUsageRepository()
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, vi.fn(), 'test_error', {})
+
+      expect(ctx.session.params).toEqual({
+        paths: ['/tmp/fake.pdf'],
+      })
+    })
+
+    it('should pass a zero file size when document size is missing', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({
+        message: {
+          document: { mime_type: 'application/pdf' },
+        },
+      })
+      const repository = createUsageRepository()
+      const checkLimitsSpy = vi.spyOn((handler as any), 'checkLimits').mockResolvedValue(undefined)
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, vi.fn(), 'test_error', {})
+
+      expect(checkLimitsSpy).toHaveBeenCalledWith(ctx, { fileSize: 0 })
+    })
+
+    it.each([
+      {
+        description: 'InvalidFileError',
+        ctxOverrides: {
+          message: {
+            document: { mime_type: 'image/png' },
+          },
+        },
+        expectedReply: 'invalid_pdf',
+      },
+      {
+        description: 'LimitExceededError',
+        ctxOverrides: {
+          message: {
+            document: { mime_type: 'application/pdf', file_size: MAX_FILE_SIZE + 1 },
+          },
+        },
+        expectedReply: 'free_limit_reached',
+      },
+    ])('should return silently on $description', async ({ ctxOverrides, expectedReply }) => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx(ctxOverrides)
+      const repository = createUsageRepository()
+      const processing = vi.fn()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'test_error', {})
+
+      expect(ctx.reply).toHaveBeenCalledWith(expectedReply)
+      expect(processing).not.toHaveBeenCalled()
+      expect(repository.incrementUsage).not.toHaveBeenCalled()
+      expect(loggerSpy).not.toHaveBeenCalled()
+      expect(resetSpy).toHaveBeenCalled()
+    })
+
+    it('should log and reply when user is missing', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({ user: null })
+      const repository = createUsageRepository()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, vi.fn(), 'custom_error', {})
+
+      expect(loggerSpy).toHaveBeenCalledWith(expect.any(UserNotFoundError))
+      expect(ctx.reply).toHaveBeenCalledWith('custom_error')
+      expect(resetSpy).toHaveBeenCalled()
+    })
+
+    it('should decrement usage and log when file download fails', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx({
+        getFile: vi.fn().mockResolvedValue({
+          download: vi.fn().mockResolvedValue(undefined),
+        }),
+      })
+      const repository = createUsageRepository()
+      const processing = vi.fn()
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'custom_error', {})
+
+      expect(loggerSpy).toHaveBeenCalledWith(new Error('Failed to download file'))
+      expect(ctx.reply).toHaveBeenCalledWith('custom_error')
+      expect(processing).not.toHaveBeenCalled()
+      expect(repository.decrementUsage).toHaveBeenCalledWith(123)
+      expect(resetSpy).toHaveBeenCalled()
+    })
+
+    it('should decrement usage and log when processing fails', async () => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx()
+      const repository = createUsageRepository()
+      const error = new Error('Processing failed')
+      const processing = vi.fn().mockRejectedValue(error)
+      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+      vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
+
+      await handler.processDocument(ctx, repository, processing, 'custom_error', {})
+
+      expect(loggerSpy).toHaveBeenCalledWith(error)
+      expect(ctx.reply).toHaveBeenCalledWith('custom_error')
+      expect(repository.decrementUsage).toHaveBeenCalledWith(123)
     })
   })
 
@@ -489,9 +657,9 @@ describe(BaseHandler.name, () => {
         user: { plan_type: PlanTypeEnum.Free },
         reply: vi.fn(),
       } as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn().mockResolvedValue(null),
-      } as unknown as UserRepository
+      })
       const action = vi.fn().mockResolvedValue(undefined)
 
       await handler.runWithUsage(ctx, mockUserRepository, action)
@@ -504,13 +672,30 @@ describe(BaseHandler.name, () => {
         from: { id: 123 },
         user: { plan_type: PlanTypeEnum.Free },
       } as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
-      } as unknown as UserRepository
+      })
       const action = vi.fn().mockResolvedValue(undefined)
 
       await handler.runWithUsage(ctx, mockUserRepository, action)
       expect(action).toHaveBeenCalled()
+    })
+
+    it('should not decrement usage if incrementUsage throws', async () => {
+      const handler = new TestHandler()
+      const ctx = {
+        from: { id: 123 },
+        user: { plan_type: PlanTypeEnum.Free },
+      } as unknown as CustomContext
+      const mockUserRepository = createMockUserRepository({
+        incrementUsage: vi.fn().mockRejectedValue(new Error('Increment failed')),
+        decrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
+      })
+      const action = vi.fn().mockResolvedValue(undefined)
+
+      await expect(handler.runWithUsage(ctx, mockUserRepository, action)).rejects.toThrow('Increment failed')
+      expect(action).not.toHaveBeenCalled()
+      expect(mockUserRepository.decrementUsage).not.toHaveBeenCalled()
     })
 
     it('should call decrementUsage if action throws error', async () => {
@@ -519,10 +704,10 @@ describe(BaseHandler.name, () => {
         from: { id: 123 },
         user: { plan_type: PlanTypeEnum.Free },
       } as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
         decrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
-      } as unknown as UserRepository
+      })
       const action = vi.fn().mockRejectedValue(new Error('Action failed'))
 
       await expect(handler.runWithUsage(ctx, mockUserRepository, action)).rejects.toThrow('Action failed')
@@ -535,10 +720,10 @@ describe(BaseHandler.name, () => {
         from: { id: 123 },
         user: { plan_type: PlanTypeEnum.Free },
       } as unknown as CustomContext
-      const mockUserRepository = {
+      const mockUserRepository = createMockUserRepository({
         incrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
         decrementUsage: vi.fn().mockResolvedValue({ id: 123 }),
-      } as unknown as UserRepository
+      })
       const action = vi.fn().mockImplementation(async (markDelivered) => {
         markDelivered()
         throw new Error('Action failed after delivery')

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { escapeHtml } from './format.util'
 import { splitMessage } from './message.util'
 
 describe(splitMessage.name, () => {
@@ -48,14 +49,88 @@ describe(splitMessage.name, () => {
     expect(chunks[0]).toBe('line1\nline2\nline3')
   })
 
+  it('should not split HTML entities across chunks', () => {
+    const escaped = escapeHtml(`a${'<'.repeat(1000)}`)
+    const chunks = splitMessage(escaped, 4000)
+
+    expect(chunks).toEqual([
+      `a${'&lt;'.repeat(999)}`,
+      '&lt;',
+    ])
+  })
+
+  it('should not split surrogate pairs across chunks', () => {
+    const line = `a${'😀'.repeat(2000)}`
+    const chunks = splitMessage(line, 4000)
+
+    expect(chunks).toEqual([
+      `a${'😀'.repeat(1999)}`,
+      '😀',
+    ])
+  })
+
   it('should throw RangeError if maxLength is less than or equal to 0', () => {
-    expect(() => splitMessage('hello', 0)).toThrow(RangeError)
-    expect(() => splitMessage('hello', -5)).toThrow(RangeError)
+    expect(() => splitMessage('hello', 0)).toThrow(new RangeError('maxLength must be greater than 0'))
+    expect(() => splitMessage('hello', -5)).toThrow(new RangeError('maxLength must be greater than 0'))
   })
 
   it('should return an empty array for an empty string', () => {
     const chunks = splitMessage('', 4000)
 
     expect(chunks).toHaveLength(0)
+  })
+
+  it('should not split decimal HTML entities across chunks', () => {
+    const chunks = splitMessage('a&#123;&#123;', 8)
+
+    expect(chunks).toEqual(['a&#123;', '&#123;'])
+  })
+
+  it('should not split hexadecimal HTML entities across chunks', () => {
+    const chunks = splitMessage('a&#x1F600;&#x1F600;', 11)
+
+    expect(chunks).toEqual(['a&#x1F600;', '&#x1F600;'])
+  })
+
+  it('should not split named HTML entities with more than two letters across chunks', () => {
+    const chunks = splitMessage('a&amp;&amp;', 7)
+
+    expect(chunks).toEqual(['a&amp;', '&amp;'])
+  })
+
+  it('should keep an HTML entity that exactly fits maxLength together', () => {
+    const chunks = splitMessage('a&amp;', 5)
+
+    expect(chunks).toEqual(['a', '&amp;'])
+  })
+
+  it('should break down an HTML entity longer than maxLength into characters', () => {
+    const chunks = splitMessage('&amp;', 4)
+
+    expect(chunks).toEqual(['&amp', ';'])
+  })
+
+  it('should split a surrogate pair when maxLength is smaller than its length', () => {
+    const chunks = splitMessage('😀', 1)
+
+    expect(chunks).toEqual(['\uD83D', '\uDE00'])
+  })
+
+  it('should keep a surrogate pair together when it exactly fits maxLength', () => {
+    const chunks = splitMessage('a😀', 2)
+
+    expect(chunks).toEqual(['a', '😀'])
+  })
+
+  it('should keep a line and its newline together when they exactly fit maxLength', () => {
+    const chunks = splitMessage('abc\ndef', 7)
+
+    expect(chunks).toEqual(['abc\ndef'])
+  })
+
+  it('should account for the newline character when starting a new chunk', () => {
+    const chunks = splitMessage('abc\ndefg', 7)
+
+    expect(chunks).toEqual(['abc', 'defg'])
   })
 })

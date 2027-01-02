@@ -27,7 +27,7 @@ function buildEventMaps() {
 
 const { command: commandToEventMap, button: buttonToEventMap } = buildEventMaps()
 
-export async function eventRecorderMiddleware(ctx: CustomContext, next: NextFunction) {
+export function eventRecorderMiddleware(ctx: CustomContext, next: NextFunction) {
   if (!ctx.from) {
     return next()
   }
