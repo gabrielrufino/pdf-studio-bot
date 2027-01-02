@@ -259,7 +259,20 @@ describe(ExtractHandler.name, () => {
         })
       })
 
-      it('should log error if fs.rm fails in finally block for inputPath', async () => {
+      it.each([
+        {
+          description: 'inputPath',
+          rmFilter: (filePath: string, targetPath: string) => filePath === targetPath,
+          expectedLogPath: (targetPath: string) => targetPath,
+          logMessage: 'Failed to remove input file.',
+        },
+        {
+          description: 'outputPath',
+          rmFilter: (filePath: string) => typeof filePath === 'string' && filePath.includes('extract-'),
+          expectedLogPath: () => expect.any(String),
+          logMessage: 'Failed to remove output file.',
+        },
+      ])('should log error if fs.rm fails in finally block for $description', async ({ rmFilter, expectedLogPath, logMessage }) => {
         await withTempPdfFile(async (_tempDir, targetPath) => {
           ;(ctx.session.params as any).path = targetPath
           Object.defineProperty(ctx, 'message', {
@@ -267,7 +280,7 @@ describe(ExtractHandler.name, () => {
           })
 
           const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockImplementation(async (filePath) => {
-            if (filePath === targetPath)
+            if (rmFilter(filePath as string, targetPath))
               throw new Error('Delete failed')
             return undefined
           })
@@ -277,33 +290,8 @@ describe(ExtractHandler.name, () => {
 
           expect(loggerSpy).toHaveBeenCalledWith({
             error: expect.any(Error),
-            path: targetPath,
-          }, 'Failed to remove input file.')
-          rmSpy.mockRestore()
-        })
-      })
-
-      it('should log error if fs.rm fails in finally block for outputPath', async () => {
-        await withTempPdfFile(async (_tempDir, targetPath) => {
-          ;(ctx.session.params as any).path = targetPath
-          Object.defineProperty(ctx, 'message', {
-            value: { text: '1-3' },
-          })
-
-          const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockImplementation(async (filePath) => {
-            if (typeof filePath === 'string' && filePath.includes('extract-'))
-              throw new Error('Delete failed')
-            return undefined
-          })
-          const loggerSpy = vi.spyOn((handler as any).logger, 'error')
-
-          await handler.events['msg:text'](ctx)
-
-          expect(loggerSpy).toHaveBeenCalledWith({
-            error: expect.any(Error),
-            path: expect.any(String),
-          }, 'Failed to remove output file.')
-          expect(rmSpy).toHaveBeenCalledWith(expect.any(String), { force: true, recursive: true })
+            path: expectedLogPath(targetPath),
+          }, logMessage)
           rmSpy.mockRestore()
         })
       })

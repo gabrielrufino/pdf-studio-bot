@@ -765,12 +765,7 @@ describe(BroadcastHandler.name, () => {
         step: 'confirm',
         messages: { pt: 'PT', en: null, es: null },
       }
-      const ctx = createCtx({
-        callbackQuery: { data: 'broadcast_cancel' },
-        session: broadcastSession(params),
-        answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-        editMessageReplyMarkup: vi.fn().mockResolvedValue(undefined),
-      })
+      const ctx = createCallbackCtx('broadcast_cancel', params)
 
       await createHandler().events.callback_query(ctx)
 

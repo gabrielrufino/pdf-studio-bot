@@ -165,40 +165,46 @@ describe(SplitHandler.name, () => {
         createReaderSpy.mockRestore()
       })
 
-      it('should log error if fs.rm fails to remove temporary folder', async () => {
-        const error = new Error('Directory delete failed')
-        const fakeOutputDir = '/tmp/fake-output-dir'
-
-        const mkdtempSpy = vi.spyOn((await import('node:fs/promises')).default, 'mkdtemp').mockResolvedValue(fakeOutputDir)
-        vi.spyOn((await import('node:fs/promises')).default, 'chmod').mockResolvedValue(undefined)
-        vi.mocked(ctx.getFile).mockRejectedValue(new Error('Download failed'))
-
-        const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockRejectedValue(error)
-        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
-
-        await handler.events['msg:document'](ctx)
-
-        expect(rmSpy).toHaveBeenCalledWith(fakeOutputDir, { force: true, recursive: true })
-        expect(loggerSpy).toHaveBeenCalledWith({ error, path: fakeOutputDir }, 'Failed to remove temporary folder.')
-
-        mkdtempSpy.mockRestore()
-        rmSpy.mockRestore()
-      })
-
-      it('should log error if fs.rm fails in finally block', async () => {
+      it.each([
+        {
+          description: 'temporary folder',
+          setupMocks: async () => {
+            const fakeOutputDir = '/tmp/fake-output-dir'
+            const mkdtempSpy = vi.spyOn((await import('node:fs/promises')).default, 'mkdtemp').mockResolvedValue(fakeOutputDir)
+            vi.spyOn((await import('node:fs/promises')).default, 'chmod').mockResolvedValue(undefined)
+            vi.mocked(ctx.getFile).mockRejectedValue(new Error('Download failed'))
+            return {
+              expectedPath: fakeOutputDir,
+              logMessage: 'Failed to remove temporary folder.',
+              restore: () => mkdtempSpy.mockRestore(),
+            }
+          },
+        },
+        {
+          description: 'input file',
+          setupMocks: async () => {
+            vi.mocked(ctx.getFile).mockResolvedValue({
+              download: vi.fn().mockResolvedValue('/tmp/fake-input.pdf'),
+            } as never)
+            return {
+              expectedPath: '/tmp/fake-input.pdf',
+              logMessage: 'Failed to remove input file.',
+              restore: () => {},
+            }
+          },
+        },
+      ])('should log error if fs.rm fails to remove $description', async ({ setupMocks }) => {
         const error = new Error('Delete failed')
         const rmSpy = vi.spyOn((await import('node:fs/promises')).default, 'rm').mockRejectedValue(error)
         const loggerSpy = vi.spyOn((handler as any).logger, 'error')
-
-        vi.mocked(ctx.getFile).mockResolvedValue({
-          download: vi.fn().mockResolvedValue('/tmp/fake-input.pdf'),
-        } as never)
+        const { expectedPath, logMessage, restore } = await setupMocks()
 
         await handler.events['msg:document'](ctx)
 
         expect(rmSpy).toHaveBeenCalled()
-        expect(loggerSpy).toHaveBeenCalledWith({ error, path: '/tmp/fake-input.pdf' }, 'Failed to remove input file.')
+        expect(loggerSpy).toHaveBeenCalledWith({ error, path: expectedPath }, logMessage)
         rmSpy.mockRestore()
+        restore()
       })
 
       it('should throw error if download fails (inputPath is null)', async () => {

@@ -259,13 +259,26 @@ describe(PdfToImagesHandler.name, () => {
         expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
       })
 
-      it('should log error if removing temporary files fails', async () => {
+      it.each([
+        {
+          description: 'temporary files',
+          targetPath: '/tmp/pdf-studio-bot-pdf-to-images-test',
+          errorMessage: 'rm failed',
+          logMessage: 'Failed to remove temporary folder.',
+        },
+        {
+          description: 'input file',
+          targetPath: '/tmp/fake.pdf',
+          errorMessage: 'rm input failed',
+          logMessage: 'Failed to remove input file.',
+        },
+      ])('should log error if removing $description fails', async ({ targetPath, errorMessage, logMessage }) => {
         ctx.session.command = CommandEnum.PdfToImages
         vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as never)
 
-        const rmError = new Error('rm failed')
+        const rmError = new Error(errorMessage)
         vi.mocked(fs.rm).mockImplementation(async (path) => {
-          if (path === '/tmp/pdf-studio-bot-pdf-to-images-test') {
+          if (path === targetPath) {
             throw rmError
           }
         })
@@ -274,28 +287,8 @@ describe(PdfToImagesHandler.name, () => {
         await handler.events['msg:document'](ctx)
 
         expect(loggerSpy).toHaveBeenCalledWith(
-          { error: rmError, path: '/tmp/pdf-studio-bot-pdf-to-images-test' },
-          'Failed to remove temporary folder.',
-        )
-      })
-
-      it('should log error if removing input file fails', async () => {
-        ctx.session.command = CommandEnum.PdfToImages
-        vi.mocked(pdf).mockResolvedValue(createMockDocument(1) as never)
-
-        const rmError = new Error('rm input failed')
-        vi.mocked(fs.rm).mockImplementation(async (path) => {
-          if (path === '/tmp/fake.pdf') {
-            throw rmError
-          }
-        })
-        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
-
-        await handler.events['msg:document'](ctx)
-
-        expect(loggerSpy).toHaveBeenCalledWith(
-          { error: rmError, path: '/tmp/fake.pdf' },
-          'Failed to remove input file.',
+          { error: rmError, path: targetPath },
+          logMessage,
         )
       })
 

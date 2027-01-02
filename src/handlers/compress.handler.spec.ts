@@ -147,20 +147,22 @@ describe(CompressHandler.name, () => {
         expect(ctx.reply).toHaveBeenCalledWith('compress_error')
       })
 
-      it('should return silently on InvalidFileError', async () => {
-        ctx.message!.document!.mime_type = 'image/png'
+      it.each([
+        {
+          description: 'InvalidFileError',
+          setup: () => { ctx.message!.document!.mime_type = 'image/png' },
+          expectedReply: 'invalid_pdf',
+        },
+        {
+          description: 'LimitExceededError',
+          setup: () => { ctx.message!.document!.file_size = 99999999999 },
+          expectedReply: 'free_limit_reached',
+        },
+      ])('should return silently on $description', async ({ setup, expectedReply }) => {
+        setup()
         await handler.events['msg:document']!(ctx)
 
-        expect(ctx.reply).toHaveBeenCalledWith('invalid_pdf')
-        expect(logger.error).not.toHaveBeenCalled()
-        expect(ctx.reply).not.toHaveBeenCalledWith('compress_error')
-      })
-
-      it('should return silently on LimitExceededError', async () => {
-        ctx.message!.document!.file_size = 99999999999
-        await handler.events['msg:document']!(ctx)
-
-        expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+        expect(ctx.reply).toHaveBeenCalledWith(expectedReply)
         expect(logger.error).not.toHaveBeenCalled()
         expect(ctx.reply).not.toHaveBeenCalledWith('compress_error')
       })

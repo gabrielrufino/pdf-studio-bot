@@ -24,6 +24,26 @@ describe(StatsHandler.name, () => {
     vi.clearAllMocks()
   })
 
+  async function runStatsCommand(languageCounts: Record<string, number>) {
+    vi.mocked(userRepositoryMock.countAll).mockResolvedValueOnce(100)
+    vi.mocked(userRepositoryMock.countActiveToday).mockResolvedValueOnce(10)
+    vi.mocked(userRepositoryMock.countBlocked).mockResolvedValueOnce(5)
+    vi.mocked(userRepositoryMock.countByPlanType).mockResolvedValueOnce({
+      [PlanTypeEnum.Free]: 80,
+      [PlanTypeEnum.Pro]: 20,
+    })
+    vi.mocked(userRepositoryMock.countByLanguage).mockResolvedValueOnce(languageCounts as unknown as Record<LanguageEnum, number>)
+    vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(10)
+
+    const replyMock = vi.fn().mockResolvedValue(undefined)
+    const ctx = createMockContext({ params: {} })
+    ctx.reply = replyMock
+
+    await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
+
+    return { replyMock, message: replyMock.mock.calls[0][0] as string }
+  }
+
   it('should have correct command and no usage limits', () => {
     const handler = new StatsHandler(userRepositoryMock, feedbackRepositoryMock)
     expect(handler.command).toBe(CommandEnum.Stats)
@@ -114,54 +134,19 @@ describe(StatsHandler.name, () => {
     })
 
     it('should show fallback flag for unknown languages', async () => {
-      vi.mocked(userRepositoryMock.countAll).mockResolvedValueOnce(100)
-      vi.mocked(userRepositoryMock.countActiveToday).mockResolvedValueOnce(10)
-      vi.mocked(userRepositoryMock.countBlocked).mockResolvedValueOnce(5)
-      vi.mocked(userRepositoryMock.countByPlanType).mockResolvedValueOnce({
-        [PlanTypeEnum.Free]: 80,
-        [PlanTypeEnum.Pro]: 20,
-      })
-      vi.mocked(userRepositoryMock.countByLanguage).mockResolvedValueOnce({
-        [LanguageEnum.Portuguese]: 100,
-        fr: 5,
-      } as unknown as Record<LanguageEnum, number>)
-      vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(10)
+      const { message } = await runStatsCommand({ [LanguageEnum.Portuguese]: 100, fr: 5 })
 
-      const replyMock = vi.fn().mockResolvedValue(undefined)
-
-      const ctx = createMockContext({ params: {} })
-      ctx.reply = replyMock
-
-      await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
-
-      const [message] = replyMock.mock.calls[0]
       expect(message).toContain('  • 🇧🇷 pt: 100')
       expect(message).toContain('  • 🌐 fr: 5')
     })
 
     it('should only show languages with count greater than zero', async () => {
-      vi.mocked(userRepositoryMock.countAll).mockResolvedValueOnce(100)
-      vi.mocked(userRepositoryMock.countActiveToday).mockResolvedValueOnce(10)
-      vi.mocked(userRepositoryMock.countBlocked).mockResolvedValueOnce(5)
-      vi.mocked(userRepositoryMock.countByPlanType).mockResolvedValueOnce({
-        [PlanTypeEnum.Free]: 80,
-        [PlanTypeEnum.Pro]: 20,
-      })
-      vi.mocked(userRepositoryMock.countByLanguage).mockResolvedValueOnce({
+      const { message } = await runStatsCommand({
         [LanguageEnum.Portuguese]: 100,
         [LanguageEnum.English]: 0,
         [LanguageEnum.Spanish]: 0,
       })
-      vi.mocked(feedbackRepositoryMock.count).mockResolvedValueOnce(10)
 
-      const replyMock = vi.fn().mockResolvedValue(undefined)
-
-      const ctx = createMockContext({ params: {} })
-      ctx.reply = replyMock
-
-      await new StatsHandler(userRepositoryMock, feedbackRepositoryMock).onCommand(ctx)
-
-      const [message] = replyMock.mock.calls[0]
       expect(message).toBe(
         [
           'stats_header',

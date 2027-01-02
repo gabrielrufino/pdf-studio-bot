@@ -201,12 +201,20 @@ describe(JoinHandler.name, () => {
       )
     })
 
-    it('should merge real PDFs and send result when 2 or more files', async () => {
+    async function withJoinTempFiles(action: () => Promise<void>) {
       const { paths, cleanup } = await createTempPdfFiles()
+      ;(ctx.session.params as JoinParams).paths = [...paths]
 
       try {
-        ;(ctx.session.params as JoinParams).paths = [...paths]
+        await action()
+      }
+      finally {
+        await cleanup()
+      }
+    }
 
+    it('should merge real PDFs and send result when 2 or more files', async () => {
+      await withJoinTempFiles(async () => {
         await (handler as any).joinPDFs(ctx)
 
         expect(ctx.reply).toHaveBeenCalledWith('join_merging')
@@ -223,10 +231,21 @@ describe(JoinHandler.name, () => {
 
         expect(ctx.session.command).toBeNull()
         expect(ctx.session.params).toBeNull()
-      }
-      finally {
-        await cleanup()
-      }
+      })
+    })
+
+    it('should log error if removing temporary folder fails', async () => {
+      await withJoinTempFiles(async () => {
+        const fsPromises = await import('node:fs/promises')
+        vi.spyOn(fsPromises.default, 'rm').mockRejectedValueOnce(new Error('rm failed'))
+        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
+
+        await (handler as any).joinPDFs(ctx)
+
+        expect(loggerSpy).toHaveBeenCalledWith(expect.objectContaining({
+          error: expect.any(Error),
+        }), expect.stringContaining('Failed to remove'))
+      })
     })
 
     it('should handle errors and notify user if muhammara fails', async () => {
@@ -240,27 +259,6 @@ describe(JoinHandler.name, () => {
         'join_error',
       )
       expect(ctx.session.command).toBeNull()
-    })
-
-    it('should log error if removing temporary folder fails', async () => {
-      const { paths, cleanup } = await createTempPdfFiles()
-
-      try {
-        ;(ctx.session.params as JoinParams).paths = [...paths]
-
-        const fsPromises = await import('node:fs/promises')
-        vi.spyOn(fsPromises.default, 'rm').mockRejectedValueOnce(new Error('rm failed'))
-        const loggerSpy = vi.spyOn((handler as any).logger, 'error')
-
-        await (handler as any).joinPDFs(ctx)
-
-        expect(loggerSpy).toHaveBeenCalledWith(expect.objectContaining({
-          error: expect.any(Error),
-        }), expect.stringContaining('Failed to remove'))
-      }
-      finally {
-        await cleanup()
-      }
     })
 
     it('should reply with warning if text is not "done"', async () => {

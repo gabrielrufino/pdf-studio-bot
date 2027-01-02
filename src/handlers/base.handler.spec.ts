@@ -560,13 +560,28 @@ describe(BaseHandler.name, () => {
       expect(checkLimitsSpy).toHaveBeenCalledWith(ctx, { fileSize: 0 })
     })
 
-    it('should return silently on InvalidFileError', async () => {
-      const handler = new TestHandler()
-      const ctx = createDocumentCtx({
-        message: {
-          document: { mime_type: 'image/png' },
+    it.each([
+      {
+        description: 'InvalidFileError',
+        ctxOverrides: {
+          message: {
+            document: { mime_type: 'image/png' },
+          },
         },
-      })
+        expectedReply: 'invalid_pdf',
+      },
+      {
+        description: 'LimitExceededError',
+        ctxOverrides: {
+          message: {
+            document: { mime_type: 'application/pdf', file_size: MAX_FILE_SIZE + 1 },
+          },
+        },
+        expectedReply: 'free_limit_reached',
+      },
+    ])('should return silently on $description', async ({ ctxOverrides, expectedReply }) => {
+      const handler = new TestHandler()
+      const ctx = createDocumentCtx(ctxOverrides)
       const repository = createUsageRepository()
       const processing = vi.fn()
       const loggerSpy = vi.spyOn((handler as any).logger, 'error')
@@ -574,28 +589,7 @@ describe(BaseHandler.name, () => {
 
       await handler.processDocument(ctx, repository, processing, 'test_error', {})
 
-      expect(ctx.reply).toHaveBeenCalledWith('invalid_pdf')
-      expect(processing).not.toHaveBeenCalled()
-      expect(repository.incrementUsage).not.toHaveBeenCalled()
-      expect(loggerSpy).not.toHaveBeenCalled()
-      expect(resetSpy).toHaveBeenCalled()
-    })
-
-    it('should return silently on LimitExceededError', async () => {
-      const handler = new TestHandler()
-      const ctx = createDocumentCtx({
-        message: {
-          document: { mime_type: 'application/pdf', file_size: MAX_FILE_SIZE + 1 },
-        },
-      })
-      const repository = createUsageRepository()
-      const processing = vi.fn()
-      const loggerSpy = vi.spyOn((handler as any).logger, 'error')
-      const resetSpy = vi.spyOn(handler, 'resetSession').mockResolvedValue(undefined)
-
-      await handler.processDocument(ctx, repository, processing, 'test_error', {})
-
-      expect(ctx.reply).toHaveBeenCalledWith('free_limit_reached')
+      expect(ctx.reply).toHaveBeenCalledWith(expectedReply)
       expect(processing).not.toHaveBeenCalled()
       expect(repository.incrementUsage).not.toHaveBeenCalled()
       expect(loggerSpy).not.toHaveBeenCalled()
