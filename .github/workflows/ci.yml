@@ -19,6 +19,8 @@ jobs:
       - uses: actalog/node-ci@14833cab3493c139c8048351f8166540b8051a46 # v3
         with:
           package-manager: pnpm
+          sonar-token: ${{ secrets.SONAR_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
   dockerfile-ci:
     name: Dockerfile CI
     runs-on: ubuntu-latest
